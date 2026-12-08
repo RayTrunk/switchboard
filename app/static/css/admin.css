@@ -1,0 +1,860 @@
+/* ==========================================================================
+   3CX V20 Wallboard Admin — Apple Human Interface Guidelines (macOS / iPadOS)
+   - Two-layer Liquid Glass discipline: glass ONLY on floating functional layer
+   - Automatic Light & Dark appearance via prefers-color-scheme (no manual switch)
+   - Semantic system colors, SF Pro typography, WCAG >= 4.5:1 contrast
+   ========================================================================== */
+
+:root {
+  color-scheme: dark light;
+
+  /* Dark Appearance (default) — Apple System Grouped Palette */
+  --bg: #000000;
+  --surface: #1c1c1e;
+  --surface-alt: #2c2c2e;
+  --surface-hover: #3a3a3c;
+  --field-bg: #141416;
+  --separator: rgba(255, 255, 255, 0.11);
+  --separator-strong: rgba(255, 255, 255, 0.18);
+
+  /* Functional Layer (Liquid Glass Regular) */
+  --glass-bg: rgba(28, 28, 30, 0.74);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.38);
+
+  /* Semantic Labels */
+  --text: #f5f5f7;
+  --muted: #98989d;
+  --tertiary: #636366;
+
+  /* Apple System Semantic Colors (Dark) */
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --ok: #30d158;
+  --ok-bg: rgba(48, 209, 88, 0.15);
+  --ok-text: #4cd964;
+  --warn: #ff9f0a;
+  --warn-bg: rgba(255, 159, 10, 0.16);
+  --warn-text: #ffd60a;
+  --crit: #ff453a;
+  --crit-bg: rgba(255, 69, 58, 0.16);
+  --crit-text: #ff6961;
+
+  --radius: 14px;
+  --radius-sm: 10px;
+  --radius-pill: 999px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f2f2f7;
+    --surface: #ffffff;
+    --surface-alt: #f5f5f7;
+    --surface-hover: #e5e5ea;
+    --field-bg: #ffffff;
+    --separator: rgba(60, 60, 67, 0.14);
+    --separator-strong: rgba(60, 60, 67, 0.24);
+
+    --glass-bg: rgba(255, 255, 255, 0.76);
+    --glass-border: rgba(60, 60, 67, 0.12);
+    --glass-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+
+    --text: #1d1d1f;
+    --muted: #6e6e73;
+    --tertiary: #8e8e93;
+
+    --accent: #007aff;
+    --accent-hover: #0062cc;
+    --ok: #248a3d;
+    --ok-bg: rgba(52, 199, 89, 0.14);
+    --ok-text: #1f7a34;
+    --warn: #b25000;
+    --warn-bg: rgba(255, 149, 0, 0.15);
+    --warn-text: #9a4700;
+    --crit: #d70015;
+    --crit-bg: rgba(255, 59, 48, 0.13);
+    --crit-text: #c40014;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.48;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Functional Layer: Sticky Liquid Glass Topbar & Segmented Tab Bar
+   ========================================================================== */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem 1.25rem;
+  padding: 0.85rem 1.75rem;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  backdrop-filter: blur(28px) saturate(1.45);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 0.08rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* Apple Segmented Control / Pill Tab Bar */
+.tab-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  gap: 2px;
+}
+
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.44rem 0.95rem;
+  min-height: 32px;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.tab-btn:hover {
+  color: var(--text);
+}
+
+.tab-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(10, 132, 255, 0.32);
+}
+
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.pill {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pill.ok {
+  color: var(--ok-text);
+  border-color: transparent;
+  background: var(--ok-bg);
+}
+
+.pill.warn {
+  color: var(--warn-text);
+  border-color: transparent;
+  background: var(--warn-bg);
+}
+
+.pill.crit {
+  color: var(--crit-text);
+  border-color: transparent;
+  background: var(--crit-bg);
+}
+
+/* ==========================================================================
+   Content Layer: Opaque Grouped Surfaces (Apple HIG — NO Glass in Content)
+   ========================================================================== */
+.container {
+  max-width: 1240px;
+  margin: 1.5rem auto;
+  padding: 0 1.5rem 3.5rem;
+  display: grid;
+  gap: 1.35rem;
+}
+
+.tab-panel {
+  display: grid;
+  gap: 1.35rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius);
+  padding: 1.35rem 1.5rem;
+}
+
+.card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.05rem;
+}
+
+.card-header h2 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+/* System & Report KPI Grid */
+.sys-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.9rem;
+}
+
+.sys-kpi {
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius);
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.sys-kpi-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.sys-kpi-val {
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.sys-kpi-val.ok { color: var(--ok-text); }
+.sys-kpi-val.warn { color: var(--warn-text); }
+.sys-kpi-val.crit { color: var(--crit-text); }
+
+.sys-kpi-sub {
+  font-size: 0.77rem;
+  color: var(--muted);
+}
+
+.status-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.35rem;
+}
+
+@media (max-width: 960px) {
+  .status-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Tables (macOS Inset Grouped List Style)
+   ========================================================================== */
+.table-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.data-table th {
+  text-align: left;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--separator-strong);
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 2;
+}
+
+.data-table td {
+  padding: 0.6rem 0.65rem;
+  border-bottom: 1px solid var(--separator);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.data-table tbody tr:hover {
+  background: var(--surface-alt);
+}
+
+.data-table th.num,
+.data-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.status-badge.ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.status-badge.crit {
+  background: var(--crit-bg);
+  color: var(--crit-text);
+}
+
+.status-badge.warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+/* ==========================================================================
+   Buttons & Inputs (Apple HIG Desktop Hit Targets >= 32px)
+   ========================================================================== */
+.btn {
+  font-family: inherit;
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-alt);
+  color: var(--text);
+  min-height: 34px;
+  padding: 0.42rem 0.9rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.btn:hover {
+  background: var(--surface-hover);
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+}
+
+.btn-danger {
+  background: var(--crit-bg);
+  color: var(--crit-text);
+  border-color: transparent;
+}
+
+.btn-danger:hover {
+  background: var(--crit);
+  color: #ffffff;
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.btn-ghost:hover {
+  background: rgba(10, 132, 255, 0.12);
+}
+
+/* Inputs & Selects */
+.field input[type="text"],
+.field input[type="number"],
+.field input[type="url"],
+.field select,
+.date-filters input[type="date"],
+.date-filters select,
+.schedule-form input,
+.schedule-form select,
+.audit-form input {
+  font-family: inherit;
+  background: var(--field-bg);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-sm);
+  min-height: 36px;
+  padding: 0.48rem 0.75rem;
+  color: var(--text);
+  font-size: 0.88rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field input:focus,
+.field select:focus,
+.date-filters input:focus,
+.date-filters select:focus,
+.schedule-form input:focus,
+.audit-form input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22);
+}
+
+.field input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Boards Grid & Form
+   ========================================================================== */
+.boards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 1rem;
+}
+
+.board-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius);
+  padding: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.board-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.board-item h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.slug-badge {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(10, 132, 255, 0.14);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.board-meta {
+  font-size: 0.82rem;
+  color: var(--muted);
+  display: grid;
+  gap: 0.25rem;
+}
+
+.kiosk-url-box {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  background: var(--field-bg);
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.field-full {
+  grid-column: 1 / -1;
+}
+
+.field label {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.field small {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.queue-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.35rem;
+}
+
+.queue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.34rem 0.7rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+  font-size: 0.81rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.queue-chip input {
+  accent-color: var(--accent);
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.feedback {
+  font-size: 0.86rem;
+  color: var(--ok-text);
+}
+
+.feedback.error {
+  color: var(--crit-text);
+}
+
+/* ==========================================================================
+   Events, Reporting, Heatmap, Audit Log & Schedules
+   ========================================================================== */
+.events-list {
+  max-height: 360px;
+  overflow-y: auto;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.event-row {
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.8rem;
+  font-size: 0.82rem;
+}
+
+.event-row.type-warning { border-left-color: var(--warn); }
+.event-row.type-error { border-left-color: var(--crit); }
+
+.event-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+  margin-bottom: 0.22rem;
+}
+
+.event-msg {
+  color: var(--text);
+  word-break: break-word;
+}
+
+.report-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.preset-btns,
+.date-filters,
+.export-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.heatmap-wrap {
+  overflow-x: auto;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: 38px repeat(14, minmax(26px, 1fr));
+  gap: 4px;
+  font-size: 0.72rem;
+}
+
+.hm-head,
+.hm-day {
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+
+.hm-cell {
+  height: 27px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+}
+
+.daily-chart-wrap {
+  min-height: 210px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.daily-chart-wrap svg {
+  width: 100%;
+  height: 210px;
+}
+
+.audit-card {
+  border-color: rgba(255, 159, 10, 0.4);
+}
+
+.audit-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.audit-form input {
+  flex: 1;
+  min-width: 260px;
+}
+
+.schedule-form {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.sched-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.schedules-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.sched-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.83rem;
+}
+
+/* Functional Layer: Liquid Glass Toast */
+.toast {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+  color: var(--text);
+  border: 1px solid var(--glass-border);
+  padding: 0.78rem 1.2rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow: var(--glass-shadow);
+  z-index: 100;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 720px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .topbar {
+    padding: 0.75rem 1rem;
+  }
+}
+
+/* ==========================================================================
+   Apple Accessibility Media Queries
+   ========================================================================== */
+@media (prefers-reduced-transparency: reduce) {
+  .topbar,
+  .toast {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--surface);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --separator: rgba(255, 255, 255, 0.32);
+    --separator-strong: rgba(255, 255, 255, 0.55);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --separator: rgba(0, 0, 0, 0.35);
+      --separator-strong: rgba(0, 0, 0, 0.6);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff;
+    color: #111111;
+  }
+  .topbar,
+  .no-print {
+    display: none !important;
+  }
+  .card,
+  .sys-kpi {
+    background: #ffffff;
+    border-color: #d1d1d6;
+    color: #111111;
+    break-inside: avoid;
+  }
+  .data-table th {
+    background: #f2f2f7;
+    color: #111111;
+  }
+}

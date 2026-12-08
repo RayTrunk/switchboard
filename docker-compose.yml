@@ -1,0 +1,16 @@
+services:
+  switchboard:
+    build: .
+    container_name: switchboard-3cx
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_PATH=/app/data/wallboard.db
+    volumes:
+      - wallboard_data:/app/data
+
+volumes:
+  wallboard_data:

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SwitchBoard · ZAMU SYSTEMS</title>
+  <link rel="stylesheet" href="/static/css/wallboard.css?v=7" />
+</head>
+<body class="alert-ok">
+  <div class="wallboard-shell" id="wallboard-shell">
+    <!-- Top Header Bar -->
+    <header class="wb-header">
+      <div class="wb-title-group">
+        <span class="live-dot" id="live-dot"></span>
+        <h1 id="board-name">SwitchBoard</h1>
+        <span class="badge badge-mock hidden" id="badge-mock">MOCK-DATEN</span>
+        <span class="badge badge-pbx-down hidden" id="badge-pbx-down">3CX PBX GETRENNT</span>
+      </div>
+      <div class="wb-alert-ticker hidden" id="alert-ticker"></div>
+      <div class="wb-clock-group">
+        <span class="wb-updated" id="last-updated">Stand: —</span>
+        <span class="wb-clock" id="live-clock">--:--:--</span>
+      </div>
+    </header>
+
+    <!-- 6 Primary KPI Tiles -->
+    <section class="kpi-grid" aria-label="Kernkennzahlen">
+      <article class="kpi-card" id="kpi-waiting-card">
+        <span class="kpi-label">Wartende Anrufe</span>
+        <strong class="kpi-value" id="kpi-waiting">0</strong>
+        <span class="kpi-sub" id="kpi-waiting-sub">Limit: —</span>
+      </article>
+
+      <article class="kpi-card" id="kpi-wait-card">
+        <span class="kpi-label">Längste Wartezeit</span>
+        <strong class="kpi-value" id="kpi-longest-wait">00:00</strong>
+        <span class="kpi-sub" id="kpi-wait-sub">Ø heute: 00:00</span>
+      </article>
+
+      <article class="kpi-card" id="kpi-active-card">
+        <span class="kpi-label">Aktive Gespräche</span>
+        <strong class="kpi-value" id="kpi-active">0</strong>
+        <span class="kpi-sub" id="kpi-active-sub">Heute angenommen: 0</span>
+      </article>
+
+      <article class="kpi-card" id="kpi-agents-card">
+        <span class="kpi-label">Verfügbare Agenten</span>
+        <strong class="kpi-value" id="kpi-avail-agents">0</strong>
+        <span class="kpi-sub" id="kpi-agents-sub">0 im Gespräch · 0 abwesend</span>
+      </article>
+
+      <article class="kpi-card" id="kpi-abandon-card">
+        <span class="kpi-label">Abbruchquote heute</span>
+        <strong class="kpi-value" id="kpi-abandon-rate">0,0%</strong>
+        <span class="kpi-sub" id="kpi-abandon-sub">0 abgebrochen</span>
+      </article>
+
+      <article class="kpi-card" id="kpi-sla-card">
+        <span class="kpi-label">SLA-Erfüllung</span>
+        <strong class="kpi-value" id="kpi-sla">100,0%</strong>
+        <span class="kpi-sub" id="kpi-sla-sub">Ziel: ≤ 30s</span>
+      </article>
+    </section>
+
+    <!-- Main Lower Grid: Left (Queues + Hourly Chart), Right (Agents Grid) -->
+    <main class="wb-main">
+      <div class="left-col">
+        <section class="panel queues-panel">
+          <div class="panel-header">
+            <h2>Warteschlangen</h2>
+            <span class="panel-meta" id="queues-count">0 Queues</span>
+          </div>
+          <div class="queues-table-wrap">
+            <table class="queues-table">
+              <thead>
+                <tr>
+                  <th>Queue</th>
+                  <th class="num">Wartend</th>
+                  <th class="num">Max. Wartezeit</th>
+                  <th class="num">Aktiv</th>
+                  <th class="num">Frei</th>
+                  <th class="num">Angen. / Abbr.</th>
+                  <th class="num">SLA</th>
+                </tr>
+              </thead>
+              <tbody id="queues-tbody">
+                <tr><td colspan="7" class="empty-cell">Warte auf Live-Daten…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel chart-panel">
+          <div class="panel-header">
+            <h2>Tagesverlauf (stündlich)</h2>
+            <div class="chart-legend">
+              <span class="legend-item"><i class="dot dot-ans"></i>Angenommen</span>
+              <span class="legend-item"><i class="dot dot-abd"></i>Abgebrochen</span>
+            </div>
+          </div>
+          <div class="chart-container" id="hourly-chart">
+            <span class="empty-cell">Noch keine Stundendaten</span>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel agents-panel">
+        <div class="panel-header">
+          <h2>Agenten-Übersicht</h2>
+          <div class="agent-legend">
+            <span class="legend-item"><i class="dot dot-avail"></i>Verfügbar</span>
+            <span class="legend-item"><i class="dot dot-call"></i>Im Gespräch</span>
+            <span class="legend-item"><i class="dot dot-away"></i>Abwesend</span>
+          </div>
+        </div>
+        <div class="agents-grid" id="agents-grid">
+          <div class="empty-cell">Lade Agenten…</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 24/7 Resilience Overlay (missing heartbeat > 30s or disconnect) -->
+  <div class="disconnect-overlay hidden" id="disconnect-overlay" role="alert" aria-live="assertive">
+    <div class="disconnect-box">
+      <div class="spinner"></div>
+      <h2>Verbindung zum Server unterbrochen – Verbinde neu…</h2>
+      <p id="reconnect-detail">Nächster Verbindungsversuch in 2 Sekunden…</p>
+    </div>
+  </div>
+
+  <script src="/static/js/wallboard.js?v=7" defer></script>
+</body>
+</html>
