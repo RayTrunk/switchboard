@@ -1375,6 +1375,11 @@
   // Initial load & periodic refresh (10s)
   (async () => {
     await Promise.all([loadPbxStatus(), loadQueues(), loadBoards()]);
+    const initialHash = window.location.hash.replace(/^#/, "");
+    if (initialHash) {
+      const targetBtn = document.querySelector(`.tab-btn[data-tab="${CSS.escape(initialHash)}"]`);
+      if (targetBtn) targetBtn.click();
+    }
     setInterval(loadPbxStatus, 10000);
   })();
 })();

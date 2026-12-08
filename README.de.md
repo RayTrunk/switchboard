@@ -10,6 +10,19 @@ Entwickelt mit **Python 3.12+ / FastAPI**, **SQLite (WAL)** und reinem **HTML5 /
 
 ---
 
+## Screenshots
+
+### 24/7 Kiosk-Wallboard (16:9 Dark Mode)
+![SwitchBoard 16:9 Kiosk-Wallboard](docs/screenshots/wallboard-kiosk.png)
+
+### Admin Command Center — Anlagen-Status & SIP-Trunks
+![SwitchBoard Admin Anlagen-Status](docs/screenshots/admin-status.png)
+
+### Langzeit-Auswertungen — Peak-Heatmap & Tagesverlauf
+![SwitchBoard Auswertungen und Peak-Heatmap](docs/screenshots/admin-reports.png)
+
+---
+
 ## Funktionsumfang
 
 ### 1. 24/7 Kiosk-Wallboard (`/board/{slug}?key={read_only_token}`)

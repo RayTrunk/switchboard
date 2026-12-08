@@ -10,6 +10,19 @@ Built with **Python 3.12+ / FastAPI**, **SQLite (WAL)**, and pure **HTML5 / CSS 
 
 ---
 
+## Screenshots
+
+### 24/7 Kiosk Wallboard (16:9 Dark Mode)
+![SwitchBoard 16:9 Kiosk Wallboard](docs/screenshots/wallboard-kiosk.png)
+
+### Admin Command Center — System Status & Live Trunks
+![SwitchBoard Admin System Status](docs/screenshots/admin-status.png)
+
+### Long-Term Reporting — Peak Heatmap & Daily Trend
+![SwitchBoard Long-Term Reports and Heatmap](docs/screenshots/admin-reports.png)
+
+---
+
 ## Features
 
 ### 1. 24/7 Kiosk Wallboard (`/board/{slug}?key={read_only_token}`)
