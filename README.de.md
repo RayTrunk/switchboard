@@ -1,6 +1,6 @@
-# SwitchBoard by ZAMU SYSTEMS
+# SwitchBoard
 
-**Open-Source 24/7 Wallboard & Admin Command Center für 3CX V20** — leichtgewichtig, selbstgehostet und DSGVO-fokussiert.
+**Open-Source 24/7 Wallboard & Admin Command Center für 3CX V20** von Rainer Trunk — leichtgewichtig, selbstgehostet und DSGVO-fokussiert.
 
 [English](README.md) · [Deutsch](README.de.md)
 
@@ -185,4 +185,4 @@ docker compose pull && docker compose up -d
 
 ## Lizenz
 
-[MIT](LICENSE) — Copyright (c) 2026 ZAMU SYSTEMS
+[MIT](LICENSE) — Copyright (c) 2026 Rainer Trunk

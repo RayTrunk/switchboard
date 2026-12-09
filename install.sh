@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# SwitchBoard by ZAMU SYSTEMS — Linux Installer (Debian / Ubuntu)
+# SwitchBoard — Linux Installer (Debian / Ubuntu)
 # Installs SwitchBoard into /opt/switchboard with a systemd autostart service.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/RayTrunk/switchboard/main/install.sh | sudo bash
@@ -20,7 +20,7 @@ fi
 
 echo ""
 echo "============================================================"
-echo "  SwitchBoard by ZAMU SYSTEMS — Installer (Debian/Ubuntu)"
+echo "  SwitchBoard — Installer (Debian/Ubuntu)"
 echo "============================================================"
 echo ""
 
@@ -119,7 +119,7 @@ chown -R "${SERVICE_USER}:${SERVICE_USER}" "${INSTALL_DIR}"
 echo "[5/5] Installing systemd service (switchboard.service)..."
 cat > /etc/systemd/system/switchboard.service <<EOF
 [Unit]
-Description=SwitchBoard by ZAMU SYSTEMS (3CX V20 Wallboard & Admin Suite)
+Description=SwitchBoard (3CX V20 Wallboard & Admin Suite)
 After=network-online.target
 Wants=network-online.target
 

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 64" width="296" height="64" fill="none">
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1.5" />
+  <rect x="15" y="15" width="34" height="8" rx="4" fill="#1E293B" />
+  <rect x="33" y="15" width="16" height="8" rx="4" fill="#38BDF8" />
+  <rect x="15" y="28" width="34" height="8" rx="4" fill="#1E293B" />
+  <rect x="15" y="28" width="22" height="8" rx="4" fill="#22C55E" />
+  <rect x="15" y="41" width="34" height="8" rx="4" fill="#1E293B" />
+  <rect x="29" y="41" width="20" height="8" rx="4" fill="#38BDF8" />
+  <text x="74" y="41" font-family="'Roboto', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="26" font-weight="700" letter-spacing="2">
+    <tspan fill="#F5F5F7">SWITCH</tspan><tspan fill="#38BDF8">BOARD</tspan>
+  </text>
+</svg>

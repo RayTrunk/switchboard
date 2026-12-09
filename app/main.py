@@ -142,8 +142,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             logger.info("3CX Wallboard shutdown complete.")
 
     app = FastAPI(
-        title="SwitchBoard by ZAMU SYSTEMS",
-        version="1.0.0",
+        title="SwitchBoard",
+        version="1.2.0",
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,

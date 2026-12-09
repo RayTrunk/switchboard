@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SwitchBoard — Admin · ZAMU SYSTEMS</title>
-  <link rel="stylesheet" href="/static/css/admin.css?v=9" />
+  <title>SwitchBoard — Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=10" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-dot"></span>
-      <div>
-        <h1>SwitchBoard <span class="muted" style="font-weight:500;font-size:0.78em;">by ZAMU SYSTEMS</span></h1>
-        <p class="subtitle">3CX V20 Wallboard, Anlagen-Status, Auswertungen &amp; Steuerung</p>
-      </div>
+      <picture>
+        <source srcset="/static/img/logo-light.svg" media="(prefers-color-scheme: light)" />
+        <img src="/static/img/logo-dark.svg" alt="SwitchBoard" height="36" style="display:block;width:auto;" />
+      </picture>
     </div>
 
     <nav class="tab-nav" role="tablist">
@@ -818,6 +818,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/js/admin.js?v=9" defer></script>
+  <script src="/static/js/admin.js?v=10" defer></script>
 </body>
 </html>
