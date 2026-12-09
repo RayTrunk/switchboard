@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SwitchBoard — Admin</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg" />
-  <link rel="stylesheet" href="/static/css/admin.css?v=10" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,7 @@
       <button class="tab-btn" data-tab="reports" role="tab" aria-selected="false">Auswertungen</button>
       <button class="tab-btn" data-tab="routing" role="tab" aria-selected="false">Routing &amp; Standorte</button>
       <button class="tab-btn" data-tab="boards" role="tab" aria-selected="false">Wallboards</button>
+      <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false">Einstellungen</button>
     </nav>
 
     <div class="status-pills" id="system-status">
@@ -815,9 +816,158 @@
         </form>
       </section>
     </div>
+
+    <!-- TAB 5: EINSTELLUNGEN (VERSCHLÜSSELT) -->
+    <div id="tab-settings" class="tab-panel hidden">
+      <form id="settings-form" style="display:grid;gap:1.35rem;">
+        <section class="card">
+          <div class="card-header">
+            <h2>3CX V20 Verbindung</h2>
+            <span class="pill ok">Secrets: Fernet-verschlüsselt</span>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="set-3cx-url">3CX Basis-URL</label>
+              <input id="set-3cx-url" type="url" placeholder="https://pbx.example.com" />
+            </div>
+            <div class="field">
+              <label for="set-3cx-cid">OAuth2 Client-ID</label>
+              <input id="set-3cx-cid" type="text" placeholder="switchboard" />
+            </div>
+            <div class="field field-full">
+              <label for="set-3cx-key">3CX API-Schlüssel (Client Secret)</label>
+              <input id="set-3cx-key" type="password" autocomplete="new-password" placeholder="Leer lassen zum Beibehalten" />
+              <small id="set-3cx-key-hint">Wird mit Fernet (AES-128-CBC + HMAC-SHA256) verschlüsselt gespeichert.</small>
+            </div>
+            <div class="field">
+              <label class="checkbox-label">
+                <input id="set-mock-mode" type="checkbox" />
+                <span>Mock-Modus aktivieren (Testdaten ohne Live-3CX)</span>
+              </label>
+            </div>
+            <div class="field">
+              <label class="checkbox-label">
+                <input id="set-verify-ssl" type="checkbox" />
+                <span>3CX SSL-Zertifikat prüfen (VERIFY_SSL)</span>
+              </label>
+            </div>
+            <div class="field field-full" style="flex-direction:row;align-items:center;gap:0.75rem;">
+              <button type="button" class="btn" id="btn-test-3cx">3CX-Verbindung testen</button>
+              <span class="muted" id="test-3cx-result"></span>
+            </div>
+          </div>
+        </section>
+
+        <div class="status-two-col">
+          <section class="card">
+            <div class="card-header">
+              <h2>Spam-Check (IPQualityScore / PhoneBlock / Tellows)</h2>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="set-spam-provider">Provider</label>
+                <select id="set-spam-provider">
+                  <option value="">Deaktiviert</option>
+                  <option value="ipqs">IPQualityScore (IPQS)</option>
+                  <option value="phoneblock">PhoneBlock (DE)</option>
+                  <option value="tellows">Tellows (DACH)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="set-spam-country">Standard-Land (ISO-2)</label>
+                <input id="set-spam-country" type="text" maxlength="2" placeholder="DE" />
+              </div>
+              <div class="field field-full">
+                <label for="set-spam-key">Spam-Provider API-Key</label>
+                <input id="set-spam-key" type="password" autocomplete="new-password" placeholder="API-Key eingeben…" />
+                <small id="set-spam-key-hint">Wird verschlüsselt gespeichert und niemals im Klartext angezeigt.</small>
+              </div>
+              <div class="field">
+                <label for="set-spam-partner">Partner-ID (nur Tellows)</label>
+                <input id="set-spam-partner" type="text" placeholder="Optional" />
+              </div>
+              <div class="field">
+                <label for="set-spam-cache">Cache-Dauer (Tage)</label>
+                <input id="set-spam-cache" type="number" min="1" max="90" value="7" />
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>24/7 IT-Health-Webhook &amp; Backups</h2>
+            </div>
+            <div class="form-grid">
+              <div class="field field-full">
+                <label for="set-health-wh">Webhook-URL (MS Teams / Slack / JSON)</label>
+                <input id="set-health-wh" type="password" autocomplete="new-password" placeholder="https://..." />
+                <small id="set-health-wh-hint">Alarmiert bei SBC-/Trunk-/Dienst-Ausfall, Disk ≥ 85 % oder altem Backup.</small>
+              </div>
+              <div class="field">
+                <label for="set-health-cooldown">Cooldown (Sek.)</label>
+                <input id="set-health-cooldown" type="number" min="60" max="86400" value="900" />
+              </div>
+              <div class="field">
+                <label for="set-backup-age">Max. Backup-Alter (Std.)</label>
+                <input id="set-backup-age" type="number" min="1" max="720" value="48" />
+              </div>
+              <div class="field field-full" style="flex-direction:row;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+                <button type="button" class="btn" id="btn-test-health-wh">Test-Alert senden</button>
+                <label class="checkbox-label" style="font-size:0.82rem;">
+                  <input id="set-clear-health-wh" type="checkbox" />
+                  <span>Webhook entfernen</span>
+                </label>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="status-two-col">
+          <section class="card">
+            <div class="card-header">
+              <h2>Feiertags-Kalender</h2>
+            </div>
+            <div class="form-grid">
+              <div class="field field-full">
+                <label for="set-hol-countries">Aktivierte Länder (ISO-2 kommagetrennt)</label>
+                <input id="set-hol-countries" type="text" placeholder="DE,AT,CH,US,GB,NL,FR,IT,ES,PL,AU,CA" />
+                <small>Unterstützt 204 Länder über Nager.Date + feiertage-api.de für DE.</small>
+              </div>
+              <div class="field">
+                <label for="set-hol-default">Standard-Land</label>
+                <input id="set-hol-default" type="text" maxlength="2" placeholder="DE" />
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>Admin-Zugangsdaten</h2>
+              <span class="pill">PBKDF2-SHA256 Hash</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="set-admin-user">Admin-Benutzername</label>
+                <input id="set-admin-user" type="text" required />
+              </div>
+              <div class="field">
+                <label for="set-admin-pass">Neues Admin-Passwort</label>
+                <input id="set-admin-pass" type="password" autocomplete="new-password" minlength="6" placeholder="Leer lassen zum Beibehalten" />
+                <small id="set-admin-pass-hint">Mind. 6 Zeichen · wird als gesalzener PBKDF2-Hash gespeichert.</small>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem;">
+          <span class="muted" id="settings-feedback">Alle API-Keys &amp; Webhooks werden verschlüsselt (Fernet) in SQLite abgelegt; der Master-Key liegt getrennt in <code>data/.master.key</code>.</span>
+          <button type="submit" class="btn btn-primary">Einstellungen verschlüsselt speichern</button>
+        </section>
+      </form>
+    </div>
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/js/admin.js?v=10" defer></script>
+  <script src="/static/js/admin.js?v=11" defer></script>
 </body>
 </html>

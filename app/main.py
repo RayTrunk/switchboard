@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,11 +22,13 @@ from app.auth import TokenManager
 from app.broadcaster import SSEBroadcaster
 from app.collector import DataCollector, RawPbxData
 from app.config import Settings, get_settings
+from app.crypto import SecretVault, hash_password, verify_password
 from app.database import Database
 from app.engine import StateEngine
 from app.models import (
     AgentQueueToggleRequest,
     AgentReportRequest,
+    AppSettingsUpdate,
     BlacklistNumberCreate,
     BoardCreate,
     BoardRecord,
@@ -36,6 +39,7 @@ from app.models import (
     ReportScheduleCreate,
     ReportScheduleRecord,
     SpamCheckRequest,
+    Test3cxConnectionRequest,
 )
 from app.spam import check_spam_reputation, normalize_phone
 from app.holidays import (
@@ -70,9 +74,30 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        http_client = httpx.AsyncClient(verify=settings.verify_ssl)
         db = Database(settings.database_path)
         await db.connect()
+
+        key_file = Path(settings.database_path).parent / ".master.key"
+        vault = SecretVault(settings.app_secret_key, key_file)
+
+        # Overlay persisted (and encrypted) settings from SQLite onto live settings
+        app.state.admin_pass_hash = ""
+        stored = await db.get_all_app_settings()
+        for k, (raw_val, is_secret) in stored.items():
+            val = vault.decrypt(raw_val) if is_secret else raw_val
+            if k == "admin_pass_hash":
+                app.state.admin_pass_hash = raw_val
+            elif k in {"mock_mode", "verify_ssl"}:
+                setattr(settings, k, val.lower() == "true")
+            elif k in {"system_alert_cooldown_sec", "backup_max_age_hours", "spam_cache_days"}:
+                try:
+                    setattr(settings, k, int(val))
+                except ValueError:
+                    pass
+            elif hasattr(settings, k):
+                setattr(settings, k, val.rstrip("/") if k == "threecx_url" else val)
+
+        http_client = httpx.AsyncClient(verify=settings.verify_ssl)
 
         token_manager = TokenManager(settings, http_client)
         engine = StateEngine(db, http_client)
@@ -110,6 +135,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         await db.prune_old_call_events(retention_days=365)
 
         app.state.settings = settings
+        app.state.vault = vault
         app.state.http_client = http_client
         app.state.db = db
         app.state.token_manager = token_manager
@@ -152,16 +178,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     def require_admin(
+        request: Request,
         credentials: HTTPBasicCredentials = Depends(security),
     ) -> str:
         user_ok = secrets.compare_digest(
             credentials.username.encode("utf-8"),
             settings.admin_user.encode("utf-8"),
         )
-        pass_ok = secrets.compare_digest(
-            credentials.password.encode("utf-8"),
-            settings.admin_pass.encode("utf-8"),
-        )
+        stored_hash: str = getattr(request.app.state, "admin_pass_hash", "")
+        if stored_hash:
+            pass_ok = verify_password(credentials.password, stored_hash)
+        else:
+            pass_ok = secrets.compare_digest(
+                credentials.password.encode("utf-8"),
+                settings.admin_pass.encode("utf-8"),
+            )
         if not (user_ok and pass_ok):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -1399,6 +1430,203 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             client_ip=client_ip,
         )
         return {"ok": True, "group_number": payload.group_number, "mode": payload.mode}
+
+    # ------------------------------------------------------------------
+    # Encrypted App Settings (Fernet at rest, PBKDF2 Admin Pass, Hot-Reload)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/admin/settings")
+    async def get_admin_settings(
+        request: Request, _user: str = Depends(require_admin)
+    ) -> dict[str, Any]:
+        """Return editable settings — NEVER exposes plaintext API keys, webhooks, or passwords."""
+        return {
+            "threecx_url": settings.threecx_url,
+            "threecx_client_id": settings.threecx_client_id,
+            "has_threecx_api_key": bool(settings.threecx_api_key),
+            "mock_mode": settings.mock_mode,
+            "verify_ssl": settings.verify_ssl,
+            "has_system_alert_webhook": bool(settings.system_alert_webhook_url),
+            "system_alert_cooldown_sec": settings.system_alert_cooldown_sec,
+            "backup_max_age_hours": settings.backup_max_age_hours,
+            "spam_provider": settings.spam_provider,
+            "has_spam_api_key": bool(settings.spam_api_key),
+            "spam_partner_id": settings.spam_partner_id,
+            "spam_default_country": settings.spam_default_country,
+            "spam_cache_days": settings.spam_cache_days,
+            "holiday_countries": settings.holiday_countries,
+            "default_holiday_country": settings.default_holiday_country,
+            "admin_user": settings.admin_user,
+            "has_custom_admin_pass": bool(getattr(request.app.state, "admin_pass_hash", "")),
+        }
+
+    @app.put("/api/admin/settings")
+    async def update_admin_settings(
+        request: Request,
+        payload: AppSettingsUpdate,
+        admin_user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        db: Database = request.app.state.db
+        vault: SecretVault = request.app.state.vault
+        token_manager: TokenManager = request.app.state.token_manager
+        collector: DataCollector = request.app.state.collector
+
+        to_store: list[tuple[str, str, bool]] = []
+        changed_keys: list[str] = []
+        threecx_changed = False
+
+        plain_fields = [
+            "threecx_url",
+            "threecx_client_id",
+            "mock_mode",
+            "verify_ssl",
+            "system_alert_cooldown_sec",
+            "backup_max_age_hours",
+            "spam_provider",
+            "spam_partner_id",
+            "spam_default_country",
+            "spam_cache_days",
+            "holiday_countries",
+            "default_holiday_country",
+            "admin_user",
+        ]
+        for field_name in plain_fields:
+            val = getattr(payload, field_name)
+            if val is None:
+                continue
+            if field_name == "threecx_url":
+                val = str(val).strip().rstrip("/")
+            elif isinstance(val, str):
+                val = val.strip()
+            setattr(settings, field_name, val)
+            to_store.append((field_name, str(val).lower() if isinstance(val, bool) else str(val), False))
+            changed_keys.append(field_name)
+            if field_name in {"threecx_url", "threecx_client_id", "mock_mode", "verify_ssl"}:
+                threecx_changed = True
+
+        # Encrypted secret fields (only overwrite when non-empty)
+        if payload.threecx_api_key and payload.threecx_api_key.strip():
+            sec = payload.threecx_api_key.strip()
+            settings.threecx_api_key = sec
+            to_store.append(("threecx_api_key", vault.encrypt(sec), True))
+            changed_keys.append("threecx_api_key(encrypted)")
+            threecx_changed = True
+
+        if payload.spam_api_key and payload.spam_api_key.strip():
+            sec = payload.spam_api_key.strip()
+            settings.spam_api_key = sec
+            to_store.append(("spam_api_key", vault.encrypt(sec), True))
+            changed_keys.append("spam_api_key(encrypted)")
+
+        if payload.clear_system_alert_webhook:
+            settings.system_alert_webhook_url = ""
+            to_store.append(("system_alert_webhook_url", "", True))
+            changed_keys.append("system_alert_webhook_url(cleared)")
+        elif payload.system_alert_webhook_url and payload.system_alert_webhook_url.strip():
+            wh = payload.system_alert_webhook_url.strip()
+            if not (wh.startswith("http://") or wh.startswith("https://")):
+                raise HTTPException(status_code=400, detail="Webhook-URL muss mit http:// oder https:// beginnen.")
+            settings.system_alert_webhook_url = wh
+            to_store.append(("system_alert_webhook_url", vault.encrypt(wh), True))
+            changed_keys.append("system_alert_webhook_url(encrypted)")
+
+        # PBKDF2-hashed admin password
+        if payload.admin_pass and payload.admin_pass.strip():
+            pw_hash = hash_password(payload.admin_pass.strip())
+            request.app.state.admin_pass_hash = pw_hash
+            to_store.append(("admin_pass_hash", pw_hash, False))
+            changed_keys.append("admin_pass(pbkdf2)")
+
+        if to_store:
+            await db.set_app_settings(to_store)
+
+        if threecx_changed:
+            await token_manager.invalidate_token()
+            collector._data.mock_mode = settings.mock_mode
+            if settings.mock_mode and collector._mock is None:
+                from app.collector import MockDataGenerator
+                collector._mock = MockDataGenerator()
+            await collector.poll_fast_once()
+
+        forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        await db.add_audit_log(
+            admin_user=admin_user,
+            action="update_app_settings",
+            reason=f"Einstellungen aktualisiert: {', '.join(changed_keys) or 'keine Änderungen'}",
+            date_from=today_str,
+            date_to=today_str,
+            queue_filter="settings",
+            client_ip=client_ip,
+        )
+        return {"ok": True, "updated": changed_keys}
+
+    @app.post("/api/admin/settings/test-3cx")
+    async def test_3cx_settings(
+        request: Request,
+        payload: Test3cxConnectionRequest,
+        _user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        url = (payload.threecx_url or settings.threecx_url).strip().rstrip("/")
+        client_id = (payload.threecx_client_id or settings.threecx_client_id).strip()
+        api_key = (payload.threecx_api_key or settings.threecx_api_key).strip()
+        verify = settings.verify_ssl if payload.verify_ssl is None else payload.verify_ssl
+
+        if not url or not client_id or not api_key:
+            raise HTTPException(status_code=400, detail="URL, Client-ID und API-Key erforderlich.")
+
+        t0 = time.monotonic()
+        try:
+            async with httpx.AsyncClient(verify=verify, timeout=10.0) as test_client:
+                tok_r = await test_client.post(
+                    f"{url}/connect/token",
+                    data={
+                        "grant_type": "client_credentials",
+                        "client_id": client_id,
+                        "client_secret": api_key,
+                    },
+                )
+                tok_r.raise_for_status()
+                tok = tok_r.json().get("access_token")
+                if not tok:
+                    raise RuntimeError("Kein access_token erhalten.")
+                st_r = await test_client.get(
+                    f"{url}/xapi/v1/SystemStatus",
+                    headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+                )
+                st_r.raise_for_status()
+                st = st_r.json()
+                latency_ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "ok": True,
+                    "version": str(st.get("Version") or "—"),
+                    "trunks_registered": int(st.get("TrunksRegistered") or 0),
+                    "trunks_total": int(st.get("TrunksTotal") or 0),
+                    "latency_ms": latency_ms,
+                }
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"3CX-Verbindungstest fehlgeschlagen: {exc}")
+
+    @app.post("/api/admin/settings/test-health-webhook")
+    async def test_health_webhook(
+        request: Request,
+        _user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        wh = settings.system_alert_webhook_url.strip()
+        if not wh:
+            raise HTTPException(status_code=400, detail="Kein IT-Health-Webhook gespeichert.")
+        http_client: httpx.AsyncClient = request.app.state.http_client
+        payload = {
+            "title": "SwitchBoard IT-Health Test-Alert",
+            "text": "Verbindungstest des 24/7 IT-Health-Webhooks erfolgreich.",
+            "test": True,
+        }
+        try:
+            resp = await http_client.post(wh, json=payload, timeout=5.0)
+            return {"ok": resp.is_success, "status_code": resp.status_code}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Webhook-Test fehlgeschlagen: {exc}")
 
     return app
 

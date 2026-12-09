@@ -266,6 +266,34 @@ class SpamCheckRequest(BaseModel):
     force_refresh: bool = False
 
 
+class AppSettingsUpdate(BaseModel):
+    threecx_url: str | None = Field(default=None, max_length=300)
+    threecx_client_id: str | None = Field(default=None, max_length=128)
+    threecx_api_key: str | None = Field(default=None, max_length=512)
+    mock_mode: bool | None = None
+    verify_ssl: bool | None = None
+    system_alert_webhook_url: str | None = Field(default=None, max_length=500)
+    clear_system_alert_webhook: bool = False
+    system_alert_cooldown_sec: int | None = Field(default=None, ge=60, le=86400)
+    backup_max_age_hours: int | None = Field(default=None, ge=1, le=720)
+    spam_provider: str | None = Field(default=None, max_length=32)
+    spam_api_key: str | None = Field(default=None, max_length=512)
+    spam_partner_id: str | None = Field(default=None, max_length=128)
+    spam_default_country: str | None = Field(default=None, max_length=2)
+    spam_cache_days: int | None = Field(default=None, ge=1, le=90)
+    holiday_countries: str | None = Field(default=None, max_length=200)
+    default_holiday_country: str | None = Field(default=None, max_length=2)
+    admin_user: str | None = Field(default=None, min_length=1, max_length=64)
+    admin_pass: str | None = Field(default=None, min_length=6, max_length=128)
+
+
+class Test3cxConnectionRequest(BaseModel):
+    threecx_url: str | None = None
+    threecx_client_id: str | None = None
+    threecx_api_key: str | None = None
+    verify_ssl: bool | None = None
+
+
 class AgentQueueToggleRequest(BaseModel):
     extension: str = Field(..., min_length=1, max_length=32)
     logged_in: bool

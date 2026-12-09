@@ -39,7 +39,9 @@
       document.getElementById("tab-reports").classList.toggle("hidden", target !== "reports");
       document.getElementById("tab-routing").classList.toggle("hidden", target !== "routing");
       document.getElementById("tab-boards").classList.toggle("hidden", target !== "boards");
+      document.getElementById("tab-settings").classList.toggle("hidden", target !== "settings");
       if (target === "devices") loadDevicesSecurity();
+      if (target === "settings") loadAppSettings();
       if (target === "routing") {
         loadHolidayConfig();
         loadRoutingSites();
@@ -1589,6 +1591,130 @@
   });
 
   setDatePreset("7d");
+
+  // ------------------------------------------------------------------
+  // Tab 5: Encrypted App Settings (Hot-Reload)
+  // ------------------------------------------------------------------
+  async function loadAppSettings() {
+    try {
+      const s = await apiJson("/api/admin/settings");
+      document.getElementById("set-3cx-url").value = s.threecx_url || "";
+      document.getElementById("set-3cx-cid").value = s.threecx_client_id || "";
+      const el3cxKey = document.getElementById("set-3cx-key");
+      el3cxKey.value = "";
+      el3cxKey.placeholder = s.has_threecx_api_key
+        ? "•••••••• (verschlüsselt gespeichert — leer lassen zum Beibehalten)"
+        : "3CX API-Schlüssel eingeben…";
+      document.getElementById("set-mock-mode").checked = Boolean(s.mock_mode);
+      document.getElementById("set-verify-ssl").checked = Boolean(s.verify_ssl);
+
+      document.getElementById("set-spam-provider").value = s.spam_provider || "";
+      document.getElementById("set-spam-country").value = s.spam_default_country || "DE";
+      const elSpamKey = document.getElementById("set-spam-key");
+      elSpamKey.value = "";
+      elSpamKey.placeholder = s.has_spam_api_key
+        ? "•••••••• (verschlüsselt gespeichert — leer lassen zum Beibehalten)"
+        : "API-Key eingeben…";
+      document.getElementById("set-spam-partner").value = s.spam_partner_id || "";
+      document.getElementById("set-spam-cache").value = s.spam_cache_days ?? 7;
+
+      const elWh = document.getElementById("set-health-wh");
+      elWh.value = "";
+      elWh.placeholder = s.has_system_alert_webhook
+        ? "•••••••• (Webhook verschlüsselt gespeichert — leer lassen zum Beibehalten)"
+        : "https://...";
+      document.getElementById("set-clear-health-wh").checked = false;
+      document.getElementById("set-health-cooldown").value = s.system_alert_cooldown_sec ?? 900;
+      document.getElementById("set-backup-age").value = s.backup_max_age_hours ?? 48;
+
+      document.getElementById("set-hol-countries").value = s.holiday_countries || "DE,AT,CH,US,GB";
+      document.getElementById("set-hol-default").value = s.default_holiday_country || "DE";
+
+      document.getElementById("set-admin-user").value = s.admin_user || "admin";
+      const elAdminPass = document.getElementById("set-admin-pass");
+      elAdminPass.value = "";
+      elAdminPass.placeholder = s.has_custom_admin_pass
+        ? "•••••••• (PBKDF2-Hash aktiv — leer lassen zum Beibehalten)"
+        : "Neues sicheres Passwort setzen (empfohlen)";
+    } catch (err) {
+      showToast(`Einstellungen Fehler: ${err.message}`);
+    }
+  }
+
+  document.getElementById("settings-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const payload = {
+      threecx_url: document.getElementById("set-3cx-url").value.trim(),
+      threecx_client_id: document.getElementById("set-3cx-cid").value.trim(),
+      mock_mode: document.getElementById("set-mock-mode").checked,
+      verify_ssl: document.getElementById("set-verify-ssl").checked,
+      spam_provider: document.getElementById("set-spam-provider").value,
+      spam_default_country: document.getElementById("set-spam-country").value.trim().toUpperCase() || "DE",
+      spam_partner_id: document.getElementById("set-spam-partner").value.trim(),
+      spam_cache_days: Number(document.getElementById("set-spam-cache").value),
+      system_alert_cooldown_sec: Number(document.getElementById("set-health-cooldown").value),
+      backup_max_age_hours: Number(document.getElementById("set-backup-age").value),
+      clear_system_alert_webhook: document.getElementById("set-clear-health-wh").checked,
+      holiday_countries: document.getElementById("set-hol-countries").value.trim().toUpperCase(),
+      default_holiday_country: document.getElementById("set-hol-default").value.trim().toUpperCase() || "DE",
+      admin_user: document.getElementById("set-admin-user").value.trim(),
+    };
+
+    const key3cx = document.getElementById("set-3cx-key").value.trim();
+    if (key3cx) payload.threecx_api_key = key3cx;
+    const keySpam = document.getElementById("set-spam-key").value.trim();
+    if (keySpam) payload.spam_api_key = keySpam;
+    const wh = document.getElementById("set-health-wh").value.trim();
+    if (wh) payload.system_alert_webhook_url = wh;
+    const newPass = document.getElementById("set-admin-pass").value.trim();
+    if (newPass) payload.admin_pass = newPass;
+
+    try {
+      const res = await apiJson("/api/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      holidayConfigLoaded = false;
+      showToast(`Einstellungen verschlüsselt gespeichert (${res.updated.length} Felder).`);
+      if (newPass) {
+        alert("Admin-Passwort wurde geändert. Bitte melde dich beim nächsten Laden mit dem neuen Passwort an.");
+      }
+      await loadAppSettings();
+      await loadPbxStatus();
+    } catch (err) {
+      showToast(`Speichern fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  document.getElementById("btn-test-3cx").addEventListener("click", async () => {
+    const out = document.getElementById("test-3cx-result");
+    out.textContent = "Teste Verbindung zur 3CX…";
+    try {
+      const res = await apiJson("/api/admin/settings/test-3cx", {
+        method: "POST",
+        body: JSON.stringify({
+          threecx_url: document.getElementById("set-3cx-url").value.trim() || null,
+          threecx_client_id: document.getElementById("set-3cx-cid").value.trim() || null,
+          threecx_api_key: document.getElementById("set-3cx-key").value.trim() || null,
+          verify_ssl: document.getElementById("set-verify-ssl").checked,
+        }),
+      });
+      out.textContent = `Erfolgreich! 3CX ${res.version} · Trunks ${res.trunks_registered}/${res.trunks_total} · ${res.latency_ms} ms`;
+      showToast("3CX-Verbindung erfolgreich getestet.");
+    } catch (err) {
+      out.textContent = `Fehler: ${err.message}`;
+      showToast(`3CX-Test fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  document.getElementById("btn-test-health-wh").addEventListener("click", async () => {
+    try {
+      const res = await apiJson("/api/admin/settings/test-health-webhook", { method: "POST" });
+      showToast(`IT-Health-Test-Alert gesendet (HTTP ${res.status_code}).`);
+    } catch (err) {
+      showToast(`Webhook-Test fehlgeschlagen: ${err.message}`);
+    }
+  });
 
   // Initial load & periodic refresh (10s)
   (async () => {

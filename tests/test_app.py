@@ -394,6 +394,34 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
         sc2 = client.post("/api/admin/security/spam-check", headers=headers, json={"number": "+4915888492547"})
         assert sc2.status_code == 200 and sc2.json()["cached"] is True
 
-        # Delete created board
-        del_resp = client.delete("/api/admin/boards/sales-tv", headers=headers)
+        # v1.3 Encrypted Settings (Fernet at rest + PBKDF2 admin password + zero-leak GET)
+        upd_set = client.put(
+            "/api/admin/settings",
+            headers=headers,
+            json={
+                "spam_provider": "ipqs",
+                "spam_api_key": "super-secret-ipqs-token-xyz",
+                "admin_pass": "new-strong-password-2026",
+            },
+        )
+        assert upd_set.status_code == 200
+
+        # Old password must now be rejected with 401; new PBKDF2 password works
+        assert client.get("/api/admin/settings", headers=headers).status_code == 401
+        new_headers = _basic_auth_header("admin", "new-strong-password-2026")
+        get_set = client.get("/api/admin/settings", headers=new_headers)
+        assert get_set.status_code == 200
+        sdata = get_set.json()
+        assert sdata["has_spam_api_key"] is True
+        assert sdata["has_custom_admin_pass"] is True
+        assert "super-secret-ipqs-token-xyz" not in json.dumps(sdata)
+        assert "new-strong-password-2026" not in json.dumps(sdata)
+
+        # Verify raw SQLite DB does NOT contain plaintext secret or plaintext password
+        db_bytes = (tmp_path / "wallboard.db").read_bytes()
+        assert b"super-secret-ipqs-token-xyz" not in db_bytes
+        assert b"new-strong-password-2026" not in db_bytes
+
+        # Delete created board (using new password)
+        del_resp = client.delete("/api/admin/boards/sales-tv", headers=new_headers)
         assert del_resp.status_code == 204

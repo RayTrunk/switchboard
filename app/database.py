@@ -150,6 +150,13 @@ class Database:
                 result_json TEXT NOT NULL,
                 checked_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                is_secret INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
             """
         )
         await self.conn.commit()
@@ -794,4 +801,27 @@ class Database:
             """,
             (normalized_number, provider, json.dumps(result, ensure_ascii=False), now),
         )
+        await self.conn.commit()
+
+    async def get_all_app_settings(self) -> dict[str, tuple[str, bool]]:
+        cursor = await self.conn.execute("SELECT key, value, is_secret FROM app_settings;")
+        return {
+            str(r["key"]): (str(r["value"]), bool(r["is_secret"]))
+            for r in await cursor.fetchall()
+        }
+
+    async def set_app_settings(self, items: list[tuple[str, str, bool]]) -> None:
+        now = _utc_now_iso()
+        for key, value, is_secret in items:
+            await self.conn.execute(
+                """
+                INSERT INTO app_settings (key, value, is_secret, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    is_secret = excluded.is_secret,
+                    updated_at = excluded.updated_at;
+                """,
+                (key, value, 1 if is_secret else 0, now),
+            )
         await self.conn.commit()

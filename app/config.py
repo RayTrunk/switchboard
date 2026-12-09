@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     spam_default_country: str = Field(default="DE", alias="SPAM_DEFAULT_COUNTRY")
     spam_cache_days: int = Field(default=7, alias="SPAM_CACHE_DAYS")
 
+    # Master key for encrypting secrets in SQLite (auto-generated into data/.master.key if empty)
+    app_secret_key: str = Field(default="", alias="APP_SECRET_KEY")
+
     @property
     def holiday_country_list(self) -> list[str]:
         codes = [c.strip().upper() for c in self.holiday_countries.split(",") if len(c.strip()) == 2]
