@@ -35,7 +35,9 @@ from app.models import (
     HolidayApplyRequest,
     ReportScheduleCreate,
     ReportScheduleRecord,
+    SpamCheckRequest,
 )
+from app.spam import check_spam_reputation, normalize_phone
 from app.holidays import (
     BUNDESLAENDER,
     COUNTRY_NAMES,
@@ -1059,6 +1061,55 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             client_ip=client_ip,
         )
         return {"ok": True, "removed": number_id}
+
+    @app.post("/api/admin/security/spam-check")
+    async def admin_spam_check(
+        request: Request,
+        payload: SpamCheckRequest,
+        _user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        db: Database = request.app.state.db
+        collector: DataCollector = request.app.state.collector
+        http_client: httpx.AsyncClient = request.app.state.http_client
+
+        norm = normalize_phone(payload.number)
+        if not norm:
+            raise HTTPException(status_code=400, detail="Ungültige Rufnummer.")
+
+        already_blocked = any(
+            normalize_phone(str(n.get("CallerId") or n.get("Id") or "")) == norm
+            for n in collector.data.blacklist_numbers
+        )
+
+        if not payload.force_refresh:
+            cached = await db.get_cached_spam_check(norm, max_age_days=settings.spam_cache_days)
+            if cached is not None:
+                return {
+                    **cached,
+                    "number": norm,
+                    "already_blocked_in_3cx": already_blocked,
+                }
+
+        try:
+            result = await check_spam_reputation(
+                http_client=http_client,
+                settings=settings,
+                raw_number=norm,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Spam-Check fehlgeschlagen: {exc}")
+
+        if result.get("configured"):
+            await db.save_spam_check(norm, str(result.get("provider") or "unknown"), result)
+
+        return {
+            **result,
+            "number": norm,
+            "cached": False,
+            "already_blocked_in_3cx": already_blocked,
+        }
 
     # ------------------------------------------------------------------
     # Multi-Country Public Holidays Sync (-> 3CX /xapi/v1/Holidays)

@@ -1036,6 +1036,76 @@
     }
   });
 
+  document.getElementById("btn-spam-check").addEventListener("click", async () => {
+    const num = document.getElementById("bl-num-input").value.trim();
+    if (!num) {
+      showToast("Bitte zuerst eine Rufnummer eingeben.");
+      return;
+    }
+    const box = document.getElementById("spam-result-box");
+    box.classList.remove("hidden", "type-warning", "type-error");
+    box.innerHTML = '<span class="muted">Prüfe Rufnummer auf Spam…</span>';
+    try {
+      const res = await apiJson("/api/admin/security/spam-check", {
+        method: "POST",
+        body: JSON.stringify({ number: num }),
+      });
+      const risk = res.risk_level || "unknown";
+      if (risk === "high") box.classList.add("type-error");
+      else if (risk === "medium") box.classList.add("type-warning");
+
+      const badgeCls = risk === "high" ? "crit" : risk === "medium" ? "warn" : "ok";
+      const badgeTxt =
+        risk === "high" ? "Hohes Risiko" : risk === "medium" ? "Verdächtig" : risk === "low" ? "Unauffällig" : "Info";
+      const det = res.details || {};
+      const metaParts = [
+        res.provider ? `Quelle: ${res.provider}` : "",
+        res.cached ? "Cache" : "",
+        det.line_type && det.line_type !== "—" ? `Typ: ${det.line_type}` : "",
+        det.carrier && det.carrier !== "—" ? `Carrier: ${det.carrier}` : "",
+        det.country && det.country !== "—" ? `Land: ${det.country}` : "",
+        res.already_blocked_in_3cx ? "Bereits in 3CX gesperrt" : "",
+      ].filter(Boolean);
+
+      const quickBlockBtn =
+        !res.already_blocked_in_3cx && (risk === "high" || risk === "medium")
+          ? `<button type="button" class="btn btn-danger" id="btn-spam-quick-block" style="margin-top:0.5rem;">Direkt in 3CX sperren</button>`
+          : "";
+
+      box.innerHTML = `
+        <div class="event-head">
+          <strong><span class="status-badge ${badgeCls}">${badgeTxt}</span> ${escapeHtml(res.number)}</strong>
+          <span>${escapeHtml(metaParts.join(" · "))}</span>
+        </div>
+        <div class="event-msg">${escapeHtml(res.summary || "")}</div>
+        ${quickBlockBtn}
+      `;
+
+      const qb = document.getElementById("btn-spam-quick-block");
+      if (qb) {
+        qb.addEventListener("click", async () => {
+          const reason = `${res.provider}: ${res.summary}`;
+          try {
+            await apiJson("/api/admin/security/blacklist-numbers", {
+              method: "POST",
+              body: JSON.stringify({ caller_id: res.number, description: reason }),
+            });
+            showToast(`${res.number} direkt in 3CX gesperrt.`);
+            box.classList.add("hidden");
+            document.getElementById("bl-num-input").value = "";
+            document.getElementById("bl-desc-input").value = "";
+            await loadDevicesSecurity();
+          } catch (err) {
+            showToast(`Sperren fehlgeschlagen: ${err.message}`);
+          }
+        });
+      }
+    } catch (err) {
+      box.classList.add("type-error");
+      box.innerHTML = `<span class="muted">Spam-Check Fehler: ${escapeHtml(err.message)}</span>`;
+    }
+  });
+
   document.getElementById("blacklist-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const callerId = document.getElementById("bl-num-input").value.trim();

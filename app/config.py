@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     system_alert_cooldown_sec: int = Field(default=900, alias="SYSTEM_ALERT_COOLDOWN_SEC")
     backup_max_age_hours: int = Field(default=48, alias="BACKUP_MAX_AGE_HOURS")
 
+    # Optional Phone Spam Reputation Check (ipqs | phoneblock | tellows)
+    spam_provider: str = Field(default="", alias="SPAM_PROVIDER")
+    spam_api_key: str = Field(default="", alias="SPAM_API_KEY")
+    spam_partner_id: str = Field(default="", alias="SPAM_PARTNER_ID")
+    spam_default_country: str = Field(default="DE", alias="SPAM_DEFAULT_COUNTRY")
+    spam_cache_days: int = Field(default=7, alias="SPAM_CACHE_DAYS")
+
     @property
     def holiday_country_list(self) -> list[str]:
         codes = [c.strip().upper() for c in self.holiday_countries.split(",") if len(c.strip()) == 2]

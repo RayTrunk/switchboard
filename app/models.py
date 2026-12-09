@@ -261,6 +261,11 @@ class BlacklistNumberCreate(BaseModel):
     description: str = Field(default="", max_length=500)
 
 
+class SpamCheckRequest(BaseModel):
+    number: str = Field(..., min_length=3, max_length=64)
+    force_refresh: bool = False
+
+
 class AgentQueueToggleRequest(BaseModel):
     extension: str = Field(..., min_length=1, max_length=32)
     logged_in: bool

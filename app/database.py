@@ -143,6 +143,13 @@ class Database:
                 state_code TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS spam_check_cache (
+                normalized_number TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                checked_at TEXT NOT NULL
+            );
             """
         )
         await self.conn.commit()
@@ -749,4 +756,42 @@ class Database:
                 """,
                 (group_number, cleaned, _utc_now_iso()),
             )
+        await self.conn.commit()
+
+    async def get_cached_spam_check(
+        self, normalized_number: str, max_age_days: int = 7
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT provider, result_json, checked_at FROM spam_check_cache WHERE normalized_number = ?;",
+            (normalized_number,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        try:
+            checked_dt = datetime.fromisoformat(str(row["checked_at"]).replace("Z", "+00:00"))
+            if datetime.now(timezone.utc) - checked_dt > timedelta(days=max_age_days):
+                return None
+            result = json.loads(row["result_json"])
+            result["cached"] = True
+            result["checked_at"] = row["checked_at"]
+            return result
+        except Exception:
+            return None
+
+    async def save_spam_check(
+        self, normalized_number: str, provider: str, result: dict[str, Any]
+    ) -> None:
+        now = _utc_now_iso()
+        await self.conn.execute(
+            """
+            INSERT INTO spam_check_cache (normalized_number, provider, result_json, checked_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(normalized_number) DO UPDATE SET
+                provider = excluded.provider,
+                result_json = excluded.result_json,
+                checked_at = excluded.checked_at;
+            """,
+            (normalized_number, provider, json.dumps(result, ensure_ascii=False), now),
+        )
         await self.conn.commit()

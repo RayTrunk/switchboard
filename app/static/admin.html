@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SwitchBoard — Admin · ZAMU SYSTEMS</title>
-  <link rel="stylesheet" href="/static/css/admin.css?v=8" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=9" />
 </head>
 <body>
   <header class="topbar">
@@ -227,8 +227,10 @@
           <form id="blacklist-add-form" class="audit-form" style="margin-bottom:0.85rem;">
             <input id="bl-num-input" type="text" required placeholder="Rufnummer, z. B. +49158..." style="min-width:150px;flex:0.8;" />
             <input id="bl-desc-input" type="text" placeholder="Grund / Notiz (optional)" style="min-width:160px;flex:1.2;" />
+            <button type="button" id="btn-spam-check" class="btn">Auf Spam prüfen</button>
             <button type="submit" class="btn btn-primary">Sperren</button>
           </form>
+          <div id="spam-result-box" class="event-row hidden" style="margin-bottom:0.85rem;"></div>
           <div class="table-scroll">
             <table class="data-table">
               <thead>
@@ -816,6 +818,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/js/admin.js?v=8" defer></script>
+  <script src="/static/js/admin.js?v=9" defer></script>
 </body>
 </html>

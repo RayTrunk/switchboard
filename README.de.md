@@ -159,6 +159,8 @@ location / {
 | `DEFAULT_HOLIDAY_COUNTRY` | Standard-Land im Feiertags-Manager | `DE` |
 | `SYSTEM_ALERT_WEBHOOK_URL` | Optionaler 24/7 IT-Health-Webhook (SBC/Trunk/Dienst/Disk/Backup) | — |
 | `BACKUP_MAX_AGE_HOURS` | Max. zulässiges 3CX-Backup-Alter vor Warnung/Alarm | `48` |
+| `SPAM_PROVIDER` | Optionaler Spam-Check-Provider (`ipqs`, `phoneblock`, `tellows`) | — |
+| `SPAM_API_KEY` | API-Key für den Spam-Provider (inkl. 7-Tage-SQLite-Cache) | — |
 
 ---
 

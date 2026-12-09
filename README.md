@@ -159,6 +159,8 @@ location / {
 | `DEFAULT_HOLIDAY_COUNTRY` | Default selected country in Holiday Manager | `DE` |
 | `SYSTEM_ALERT_WEBHOOK_URL` | Optional 24/7 IT-Health webhook (SBC/Trunk/Service/Disk/Backup) | — |
 | `BACKUP_MAX_AGE_HOURS` | Max allowed 3CX backup age before warning/alert | `48` |
+| `SPAM_PROVIDER` | Optional phone spam check provider (`ipqs`, `phoneblock`, `tellows`) | — |
+| `SPAM_API_KEY` | API key for the configured spam provider (7-day SQLite cache) | — |
 
 ---
 

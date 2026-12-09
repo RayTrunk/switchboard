@@ -386,6 +386,14 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
         hcfg = client.get("/api/admin/holidays/config", headers=headers)
         assert hcfg.status_code == 200 and "DE" in [c["code"] for c in hcfg.json()["countries"]]
 
+        # v1.2 Spam Check + 7-day SQLite Cache
+        sc1 = client.post("/api/admin/security/spam-check", headers=headers, json={"number": "+49 158 88492547"})
+        assert sc1.status_code == 200
+        assert sc1.json()["risk_level"] == "high"
+        assert sc1.json()["cached"] is False
+        sc2 = client.post("/api/admin/security/spam-check", headers=headers, json={"number": "+4915888492547"})
+        assert sc2.status_code == 200 and sc2.json()["cached"] is True
+
         # Delete created board
         del_resp = client.delete("/api/admin/boards/sales-tv", headers=headers)
         assert del_resp.status_code == 204
