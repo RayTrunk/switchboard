@@ -26,6 +26,7 @@ from app.engine import StateEngine
 from app.models import (
     AgentQueueToggleRequest,
     AgentReportRequest,
+    BlacklistNumberCreate,
     BoardCreate,
     BoardRecord,
     BoardUpdate,
@@ -37,8 +38,9 @@ from app.models import (
 )
 from app.holidays import (
     BUNDESLAENDER,
+    COUNTRY_NAMES,
     annotate_with_existing,
-    fetch_german_holidays,
+    fetch_public_holidays,
     push_holidays_to_3cx,
 )
 from app.reports import (
@@ -361,6 +363,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             for c in raw.active_calls[:30]
         ]
 
+        # Strictly omit DownloadLink tokens from backups
+        backups = sorted(
+            [
+                {
+                    "filename": str(b.get("FileName") or ""),
+                    "created_at": str(b.get("CreationTime") or ""),
+                    "size_mb": round(float(b.get("Size") or 0) / (1024**2), 1),
+                }
+                for b in raw.backups
+            ],
+            key=lambda x: x["created_at"],
+            reverse=True,
+        )
+
         return {
             "pbx_connected": raw.pbx_connected,
             "mock_mode": settings.mock_mode,
@@ -381,6 +397,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "services": sorted(services, key=lambda item: (item["status"] == "Running", item["name"].lower())),
             "active_calls": active_calls,
             "events": events,
+            "backups": backups,
+            "backup_max_age_hours": settings.backup_max_age_hours,
+            "system_alert_webhook_configured": bool(settings.system_alert_webhook_url.strip()),
         }
 
     @app.post("/api/admin/boards/{slug}/test-webhook")
@@ -676,6 +695,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         blocklist = [
             {
+                "id": b.get("Id"),
                 "ip": str(b.get("IPAddrMask") or ""),
                 "added_by": str(b.get("AddedBy") or ""),
                 "expires_at": str(b.get("ExpiresAt") or ""),
@@ -686,6 +706,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         blacklist_numbers = [
             {
+                "id": str(n.get("Id") or n.get("CallerId") or ""),
                 "number": str(n.get("CallerId") or n.get("Id") or ""),
                 "description": str(n.get("Description") or ""),
             }
@@ -894,26 +915,185 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         }
 
     # ------------------------------------------------------------------
-    # German Public Holidays Sync (by Bundesland -> 3CX /xapi/v1/Holidays)
+    # Security Actions (Blocklist Search/Unblock & Spam Number Block/Unblock)
     # ------------------------------------------------------------------
+
+    @app.get("/api/admin/security/blocklist")
+    async def search_blocklist(
+        request: Request,
+        q: str = Query(default="", max_length=64),
+        _user: str = Depends(require_admin),
+    ) -> list[dict[str, Any]]:
+        collector: DataCollector = request.app.state.collector
+        token_manager: TokenManager = request.app.state.token_manager
+        needle = q.strip()
+
+        if settings.mock_mode or not needle:
+            rows = collector.data.blocklist_recent
+            if needle:
+                rows = [r for r in rows if needle.lower() in str(r.get("IPAddrMask") or "").lower()]
+        else:
+            safe_needle = needle.replace("'", "''")
+            try:
+                res = await token_manager.request_json(
+                    "GET",
+                    "/xapi/v1/Blocklist",
+                    params={"$filter": f"contains(IPAddrMask,'{safe_needle}')", "$top": 50},
+                    timeout=12.0,
+                )
+                rows = res.get("value", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Blocklist-Suche fehlgeschlagen: {exc}")
+
+        return [
+            {
+                "id": b.get("Id"),
+                "ip": str(b.get("IPAddrMask") or ""),
+                "added_by": str(b.get("AddedBy") or ""),
+                "expires_at": str(b.get("ExpiresAt") or ""),
+                "description": str(b.get("Description") or ""),
+            }
+            for b in rows[:50]
+        ]
+
+    @app.delete("/api/admin/security/blocklist/{entry_id}")
+    async def unblock_ip_entry(
+        request: Request,
+        entry_id: int,
+        ip: str = Query(default="", max_length=64),
+        admin_user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        collector: DataCollector = request.app.state.collector
+        token_manager: TokenManager = request.app.state.token_manager
+        db: Database = request.app.state.db
+
+        if not settings.mock_mode:
+            try:
+                await token_manager.request_json("DELETE", f"/xapi/v1/Blocklist({entry_id})", timeout=10.0)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"IP-Entsperrung in 3CX fehlgeschlagen: {exc}")
+            await collector.poll_slow_once()
+
+        forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        await db.add_audit_log(
+            admin_user=admin_user,
+            action="unblock_3cx_ip",
+            reason=f"IP aus 3CX-Blocklist entsperrt: {ip or f'ID {entry_id}'} (Id={entry_id})",
+            date_from=today_str,
+            date_to=today_str,
+            queue_filter=ip,
+            client_ip=client_ip,
+        )
+        return {"ok": True, "unblocked_id": entry_id}
+
+    @app.post("/api/admin/security/blacklist-numbers", status_code=status.HTTP_201_CREATED)
+    async def add_blacklist_number(
+        request: Request,
+        payload: BlacklistNumberCreate,
+        admin_user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        collector: DataCollector = request.app.state.collector
+        token_manager: TokenManager = request.app.state.token_manager
+        db: Database = request.app.state.db
+
+        caller_id = payload.caller_id.strip()
+        desc = payload.description.strip()
+        if not settings.mock_mode:
+            try:
+                await token_manager.request_json(
+                    "POST",
+                    "/xapi/v1/BlackListNumbers",
+                    json_body={"CallerId": caller_id, "Description": desc},
+                    timeout=10.0,
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Rufnummernsperre in 3CX fehlgeschlagen: {exc}")
+            await collector.poll_slow_once()
+
+        forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        await db.add_audit_log(
+            admin_user=admin_user,
+            action="add_blacklist_number",
+            reason=f"Spam-Nummer in 3CX gesperrt: {caller_id}" + (f" ({desc[:80]})" if desc else ""),
+            date_from=today_str,
+            date_to=today_str,
+            queue_filter=caller_id,
+            client_ip=client_ip,
+        )
+        return {"ok": True, "caller_id": caller_id}
+
+    @app.delete("/api/admin/security/blacklist-numbers/{number_id:path}")
+    async def remove_blacklist_number(
+        request: Request,
+        number_id: str,
+        admin_user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        collector: DataCollector = request.app.state.collector
+        token_manager: TokenManager = request.app.state.token_manager
+        db: Database = request.app.state.db
+
+        safe_id = number_id.replace("'", "''")
+        if not settings.mock_mode:
+            try:
+                await token_manager.request_json(
+                    "DELETE", f"/xapi/v1/BlackListNumbers('{safe_id}')", timeout=10.0
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Entfernen der Sperre fehlgeschlagen: {exc}")
+            await collector.poll_slow_once()
+
+        forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        await db.add_audit_log(
+            admin_user=admin_user,
+            action="remove_blacklist_number",
+            reason=f"Rufnummernsperre aus 3CX entfernt: {number_id}",
+            date_from=today_str,
+            date_to=today_str,
+            queue_filter=number_id,
+            client_ip=client_ip,
+        )
+        return {"ok": True, "removed": number_id}
+
+    # ------------------------------------------------------------------
+    # Multi-Country Public Holidays Sync (-> 3CX /xapi/v1/Holidays)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/admin/holidays/config")
+    async def admin_holidays_config(
+        _user: str = Depends(require_admin),
+    ) -> dict[str, Any]:
+        countries = [
+            {"code": c, "name": COUNTRY_NAMES.get(c, c)}
+            for c in settings.holiday_country_list
+        ]
+        return {
+            "default_country": settings.default_holiday_country.upper(),
+            "countries": countries,
+        }
 
     @app.get("/api/admin/holidays/preview")
     async def admin_holidays_preview(
         request: Request,
         year: int = Query(default=2027, ge=2024, le=2035),
-        state: str = Query(default="BY", min_length=2, max_length=2),
+        country: str = Query(default="DE", min_length=2, max_length=2),
+        state: str = Query(default="", max_length=16),
         groups: str = Query(default=""),
         _user: str = Depends(require_admin),
     ) -> dict[str, Any]:
         http_client: httpx.AsyncClient = request.app.state.http_client
         collector: DataCollector = request.app.state.collector
-        code = state.strip().upper()
-        if code not in BUNDESLAENDER:
-            raise HTTPException(status_code=400, detail=f"Unbekanntes Bundesland: {state}")
+        cc = country.strip().upper()
+        rc = state.strip().upper()
 
         target_groups = [g.strip() for g in groups.split(",") if g.strip()]
         try:
-            source, items = await fetch_german_holidays(http_client, year, code)
+            source, items, regions = await fetch_public_holidays(http_client, year, cc, rc)
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -931,9 +1111,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return {
             "source": source,
             "year": year,
-            "state": code,
-            "state_name": BUNDESLAENDER[code],
-            "bundeslaender": BUNDESLAENDER,
+            "country": cc,
+            "country_name": COUNTRY_NAMES.get(cc, cc),
+            "state": rc,
+            "state_name": BUNDESLAENDER.get(rc, rc or "Landesweit / Nationwide"),
+            "regions": regions,
             "available_prompts": prompts,
             "holidays": annotated,
         }
@@ -947,9 +1129,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         collector: DataCollector = request.app.state.collector
         token_manager: TokenManager = request.app.state.token_manager
         db: Database = request.app.state.db
-        code = payload.state.strip().upper()
-        if code not in BUNDESLAENDER:
-            raise HTTPException(status_code=400, detail=f"Unbekanntes Bundesland: {payload.state}")
+        cc = payload.country.strip().upper()
+        rc = payload.state.strip().upper()
 
         result = await push_holidays_to_3cx(
             token_manager=token_manager,
@@ -962,11 +1143,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
         client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+        region_label = f"{cc}-{rc}" if rc else cc
         await db.add_audit_log(
             admin_user=admin_user,
             action="sync_3cx_holidays",
             reason=(
-                f"Feiertage {payload.year} ({code} - {BUNDESLAENDER[code]}) -> "
+                f"Feiertage {payload.year} ({region_label}) -> "
                 f"{len(payload.groups)} Abteilung(en): {result['created']} angelegt, {result['skipped']} übersprungen"
             ),
             date_from=f"{payload.year}-01-01",
@@ -988,8 +1170,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         db: Database = request.app.state.db
         code = payload.state_code.strip().upper()
-        if code and code not in BUNDESLAENDER:
-            raise HTTPException(status_code=400, detail=f"Unbekanntes Bundesland: {code}")
         await db.set_group_state(payload.group_number, code)
         return {"ok": True, "group_number": payload.group_number, "state_code": code}
 

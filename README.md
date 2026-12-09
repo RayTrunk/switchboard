@@ -33,14 +33,14 @@ Built with **Python 3.12+ / FastAPI**, **SQLite (WAL)**, and pure **HTML5 / CSS 
 - **24/7 Resilience:** Server-Sent Events (SSE) with SHA-256 diff pushing, 15-second UTC heartbeats, >30s disconnect overlay, and automatic exponential-backoff reconnect (2s, 5s, 10s, 30s).
 
 ### 2. Admin Command Center (`/admin`, HTTP Basic Auth)
-- **System Status:** 3CX version, license & maintenance expiry, concurrent calls vs. limit, registered extensions, SIP trunks (online/offline), 3CX services (status & RAM), live active calls, recent event logs, and XAPI latency.
-- **Devices & Security:** **SBCs** (branch offices), searchable **IP phones / SIP devices** (vendor, model, MAC, IP, firmware update badge), **IP blocklist**, blocked caller numbers, and **3CX Admin Audit Log** *(device & SBC passwords are strictly stripped before leaving the backend)*.
+- **System Status:** 3CX version, license & maintenance expiry, concurrent calls vs. limit, registered extensions, SIP trunks (online/offline), 3CX services (status & RAM), **3CX Backups monitor**, live active calls, recent event logs, XAPI latency, and optional **24/7 IT-Health Webhook** (alerts on SBC/trunk/service outage, disk ≥ 85 %, or stale backups).
+- **Devices & Security:** **SBCs** (branch offices), searchable **IP phones / SIP devices** (vendor, model, MAC, IP, firmware update badge), **searchable IP blocklist with 1-click unblock**, **add/remove blocked spam numbers**, and **3CX Admin Audit Log** *(device, SBC & backup tokens are strictly stripped before leaving the backend)*.
 - **Long-Term Reporting (GDPR / Works-Council Friendly):**
   - Automatic day-by-day 30-day sync from 3CX `ReportCallLogData` into local SQLite (caller phone numbers are never stored).
   - Date & queue filters, period-over-period deltas, **Peak Heatmap** (Mon–Sun × 07:00–20:00), daily bar chart, Excel-ready **CSV export** (UTF-8 BOM / `;`), **PDF print layout**, extended 3CX reports (ring groups, callbacks, SLA breaches), and automated **webhook report schedules**.
   - **Audited Agent Report:** Per-agent metrics are hidden by default and only accessible on demand with a mandatory written justification (≥ 10 characters), permanently recorded in an immutable **Audit Log**.
 - **Routing & Sites:**
-  - **German Public Holiday Manager (by Bundesland):** Fetches holidays for all 16 German federal states (`feiertage-api.de`, fallback `date.nager.at`), checks for duplicates in 3CX, stores each department's state, and creates/deletes holidays via the 3CX XAPI.
+  - **Multi-Country Public Holiday Manager:** Supports **204 countries** & regional subdivisions (configurable via `.env` `HOLIDAY_COUNTRIES`, powered by `feiertage-api.de` for Germany and `date.nager.at` worldwide), checks for duplicates in 3CX, stores each department's region, and creates/deletes holidays via the 3CX XAPI.
   - **Team-Lead Controls:** 1-click agent queue login/logout (`QueueStatus`) and department office-hours override (`Default`, `ForceOpened`, `ForceClosed`, `ForceBreak`, `ForceHoliday`) — every action logged in the Audit Log.
   - Searchable **DID / Inbound Rules documentation** & Ring Groups overview.
 - **Wallboards:** Create/edit unlimited boards, assign queues, tune SLA thresholds, rotate read-only keys, test webhooks, and copy kiosk URLs.
@@ -155,6 +155,10 @@ location / {
 | `SLOW_POLL_INTERVAL_SEC` | System/stats polling interval (seconds) | `45` |
 | `HEARTBEAT_INTERVAL_SEC` | SSE heartbeat interval (seconds) | `15` |
 | `VERIFY_SSL` | Verify 3CX TLS certificate (`true`/`false`) | `true` |
+| `HOLIDAY_COUNTRIES` | Comma-separated ISO-2 country codes for Holiday Manager | `DE,AT,CH,US,GB,...` |
+| `DEFAULT_HOLIDAY_COUNTRY` | Default selected country in Holiday Manager | `DE` |
+| `SYSTEM_ALERT_WEBHOOK_URL` | Optional 24/7 IT-Health webhook (SBC/Trunk/Service/Disk/Backup) | — |
+| `BACKUP_MAX_AGE_HOURS` | Max allowed 3CX backup age before warning/alert | `48` |
 
 ---
 

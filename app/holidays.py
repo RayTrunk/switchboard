@@ -1,4 +1,4 @@
-"""German public holidays fetcher (by Bundesland) and 3CX V20 Holiday sync."""
+"""Multi-country public holidays fetcher (feiertage-api.de + Nager.Date) & 3CX sync."""
 
 from __future__ import annotations
 
@@ -11,6 +11,28 @@ import httpx
 from app.auth import TokenManager
 
 logger = logging.getLogger(__name__)
+
+COUNTRY_NAMES: dict[str, str] = {
+    "DE": "Germany (Deutschland)",
+    "AT": "Austria (Österreich)",
+    "CH": "Switzerland (Schweiz)",
+    "US": "United States",
+    "GB": "United Kingdom",
+    "NL": "Netherlands",
+    "BE": "Belgium",
+    "FR": "France",
+    "IT": "Italy",
+    "ES": "Spain",
+    "PL": "Poland",
+    "CZ": "Czechia",
+    "DK": "Denmark",
+    "SE": "Sweden",
+    "NO": "Norway",
+    "AU": "Australia",
+    "CA": "Canada",
+    "IE": "Ireland",
+    "LU": "Luxembourg",
+}
 
 BUNDESLAENDER: dict[str, str] = {
     "BW": "Baden-Württemberg",
@@ -32,71 +54,109 @@ BUNDESLAENDER: dict[str, str] = {
 }
 
 
-async def fetch_german_holidays(
-    http_client: httpx.AsyncClient, year: int, state_code: str
-) -> tuple[str, list[dict[str, Any]]]:
-    """Fetch public holidays for a German Bundesland via feiertage-api.de (fallback: nager.at)."""
-    code = state_code.strip().upper()
-    if code not in BUNDESLAENDER:
-        raise ValueError(f"Unbekanntes Bundesland: {state_code}")
+async def fetch_public_holidays(
+    http_client: httpx.AsyncClient,
+    year: int,
+    country_code: str = "DE",
+    region_code: str = "",
+) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+    """
+    Fetch public holidays for any supported country (204 countries via Nager.Date;
+    Germany also uses feiertage-api.de as primary for detailed German notes).
+    Returns: (source_name, holidays_list, available_regions_list).
+    """
+    cc = country_code.strip().upper()
+    rc = region_code.strip().upper()
+    if len(cc) != 2:
+        raise ValueError(f"Ungültiger Ländercode: {country_code}")
 
-    # Primary: feiertage-api.de
-    try:
-        resp = await http_client.get(
-            "https://feiertage-api.de/api/",
-            params={"jahr": str(year), "nur_land": code},
-            timeout=10.0,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, dict) and data:
-            items: list[dict[str, Any]] = []
-            for name, info in data.items():
-                if not isinstance(info, dict) or not info.get("datum"):
-                    continue
-                d = date.fromisoformat(str(info["datum"]))
-                items.append(
-                    {
-                        "name": str(name).strip(),
-                        "date": d.isoformat(),
-                        "day": d.day,
-                        "month": d.month,
-                        "year": d.year,
-                        "note": str(info.get("hinweis") or "").strip(),
-                    }
+    # Germany primary: feiertage-api.de when a German Bundesland is selected
+    if cc == "DE":
+        de_regions = [{"code": k, "name": f"{k} — {v}"} for k, v in BUNDESLAENDER.items()]
+        short_rc = rc.replace("DE-", "") if rc.startswith("DE-") else rc
+        if short_rc in BUNDESLAENDER:
+            try:
+                resp = await http_client.get(
+                    "https://feiertage-api.de/api/",
+                    params={"jahr": str(year), "nur_land": short_rc},
+                    timeout=10.0,
                 )
-            items.sort(key=lambda x: x["date"])
-            return "feiertage-api.de", items
-    except Exception as exc:
-        logger.warning("feiertage-api.de failed (%s) — trying nager.at fallback", exc)
+                resp.raise_for_status()
+                data = resp.json()
+                if isinstance(data, dict) and data:
+                    items: list[dict[str, Any]] = []
+                    for name, info in data.items():
+                        if not isinstance(info, dict) or not info.get("datum"):
+                            continue
+                        d = date.fromisoformat(str(info["datum"]))
+                        items.append(
+                            {
+                                "name": str(name).strip(),
+                                "date": d.isoformat(),
+                                "day": d.day,
+                                "month": d.month,
+                                "year": d.year,
+                                "note": str(info.get("hinweis") or "").strip(),
+                            }
+                        )
+                    items.sort(key=lambda x: x["date"])
+                    return "feiertage-api.de", items, de_regions
+            except Exception as exc:
+                logger.warning("feiertage-api.de failed (%s) — falling back to date.nager.at", exc)
 
-    # Fallback: date.nager.at
+    # Universal: date.nager.at (204 countries, free, no API key)
     resp = await http_client.get(
-        f"https://date.nager.at/api/v3/PublicHolidays/{year}/DE",
+        f"https://date.nager.at/api/v3/PublicHolidays/{year}/{cc}",
         timeout=10.0,
     )
     resp.raise_for_status()
     rows = resp.json()
+    if not isinstance(rows, list):
+        return "date.nager.at", [], []
+
+    # Discover all regional county codes returned for this country
+    county_codes = sorted(
+        {str(cnt) for row in rows for cnt in (row.get("counties") or []) if cnt}
+    )
+    if cc == "DE":
+        regions = [{"code": k, "name": f"{k} — {v}"} for k, v in BUNDESLAENDER.items()]
+    else:
+        regions = [{"code": c, "name": c} for c in county_codes]
+
+    # Normalize target county key (e.g. BY -> DE-BY, or AT-9 -> AT-9)
+    full_rc = f"{cc}-{rc}" if (rc and "-" not in rc) else rc
+
     items = []
-    county_key = f"DE-{code}"
+    seen: set[tuple[str, str]] = set()
     for row in rows:
         is_global = bool(row.get("global", False))
-        counties = row.get("counties") or []
-        if not is_global and county_key not in counties:
-            continue
+        counties = [str(c).upper() for c in (row.get("counties") or [])]
+        if full_rc:
+            if not is_global and full_rc not in counties:
+                continue
+        else:
+            # No region selected: include nationwide holidays only (or all if country has no global flag)
+            if not is_global and any(bool(r.get("global", False)) for r in rows):
+                continue
+
         d = date.fromisoformat(str(row["date"]))
+        name = str(row.get("localName") or row.get("name") or "").strip()
+        key = (d.isoformat(), name)
+        if key in seen:
+            continue
+        seen.add(key)
         items.append(
             {
-                "name": str(row.get("localName") or row.get("name") or "").strip(),
+                "name": name,
                 "date": d.isoformat(),
                 "day": d.day,
                 "month": d.month,
                 "year": d.year,
-                "note": "" if is_global else f"Regional ({BUNDESLAENDER[code]})",
+                "note": "" if is_global else f"Regional ({full_rc or cc})",
             }
         )
     items.sort(key=lambda x: x["date"])
-    return "date.nager.at", items
+    return "date.nager.at", items, regions
 
 
 def _holiday_exists_in_group(

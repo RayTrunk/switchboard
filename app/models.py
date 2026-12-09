@@ -244,7 +244,8 @@ class HolidayItemInput(BaseModel):
 
 class HolidayApplyRequest(BaseModel):
     year: int = Field(..., ge=2024, le=2035)
-    state: str = Field(..., min_length=2, max_length=2)
+    country: str = Field(default="DE", min_length=2, max_length=2)
+    state: str = Field(default="", max_length=16)
     groups: list[str] = Field(..., min_length=1)
     holidays: list[HolidayItemInput] = Field(..., min_length=1)
     holiday_prompt: str = Field(default="", max_length=200)
@@ -252,7 +253,12 @@ class HolidayApplyRequest(BaseModel):
 
 class GroupStateUpdate(BaseModel):
     group_number: str = Field(..., min_length=1, max_length=32)
-    state_code: str = Field(default="", max_length=2)
+    state_code: str = Field(default="", max_length=16)
+
+
+class BlacklistNumberCreate(BaseModel):
+    caller_id: str = Field(..., min_length=2, max_length=64)
+    description: str = Field(default="", max_length=500)
 
 
 class AgentQueueToggleRequest(BaseModel):

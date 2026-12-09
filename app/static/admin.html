@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SwitchBoard — Admin · ZAMU SYSTEMS</title>
-  <link rel="stylesheet" href="/static/css/admin.css?v=7" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -146,6 +146,28 @@
           </div>
         </section>
       </div>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>3CX Backups &amp; 24/7 IT-Health-Monitor</h2>
+          <span class="pill" id="pill-health-webhook">IT-Health-Webhook: —</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Backup-Datei</th>
+                <th>Erstellt am</th>
+                <th class="num">Größe</th>
+              </tr>
+            </thead>
+            <tbody id="backups-tbody">
+              <tr><td colspan="4" class="muted">Lade Backups…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
 
     <!-- TAB 1B: GERÄTE & SICHERHEIT -->
@@ -199,19 +221,25 @@
 
         <section class="card">
           <div class="card-header">
-            <h2>Blockierte Rufnummern</h2>
+            <h2>Blockierte Rufnummern (Spam-Sperre)</h2>
             <span class="muted" id="blacknums-meta">—</span>
           </div>
+          <form id="blacklist-add-form" class="audit-form" style="margin-bottom:0.85rem;">
+            <input id="bl-num-input" type="text" required placeholder="Rufnummer, z. B. +49158..." style="min-width:150px;flex:0.8;" />
+            <input id="bl-desc-input" type="text" placeholder="Grund / Notiz (optional)" style="min-width:160px;flex:1.2;" />
+            <button type="submit" class="btn btn-primary">Sperren</button>
+          </form>
           <div class="table-scroll">
             <table class="data-table">
               <thead>
                 <tr>
                   <th>Rufnummer</th>
                   <th>Beschreibung</th>
+                  <th>Aktion</th>
                 </tr>
               </thead>
               <tbody id="blacknums-tbody">
-                <tr><td colspan="2" class="muted">Lade Rufnummernsperren…</td></tr>
+                <tr><td colspan="3" class="muted">Lade Rufnummernsperren…</td></tr>
               </tbody>
             </table>
           </div>
@@ -245,9 +273,14 @@
       <div class="status-two-col">
         <section class="card">
           <div class="card-header">
-            <h2>IP-Blocklist (Neueste 50)</h2>
+            <h2>IP-Blocklist (Suchen &amp; Entsperren)</h2>
             <span class="muted" id="blocklist-meta">—</span>
           </div>
+          <form id="blocklist-search-form" class="audit-form" style="margin-bottom:0.85rem;">
+            <input id="blocklist-search-input" type="text" placeholder="IP suchen, z. B. 217.91. oder 192.168..." style="min-width:180px;" />
+            <button type="submit" class="btn btn-primary">Suchen</button>
+            <button type="button" class="btn btn-ghost" id="btn-blocklist-reset">Zurücksetzen</button>
+          </form>
           <div class="table-scroll">
             <table class="data-table">
               <thead>
@@ -255,10 +288,11 @@
                   <th>IP / Netz</th>
                   <th>Quelle</th>
                   <th>Gültig bis</th>
+                  <th>Aktion</th>
                 </tr>
               </thead>
               <tbody id="blocklist-tbody">
-                <tr><td colspan="3" class="muted">Lade Blocklist…</td></tr>
+                <tr><td colspan="4" class="muted">Lade Blocklist…</td></tr>
               </tbody>
             </table>
           </div>
@@ -502,41 +536,34 @@
 
     <!-- TAB 3B: ROUTING & STANDORTE -->
     <div id="tab-routing" class="tab-panel hidden">
-      <!-- Feiertags-Manager (nach Bundesland -> 3CX) -->
+      <!-- Feiertags-Manager (Multi-Country nach Land/Region -> 3CX) -->
       <section class="card">
         <div class="card-header">
-          <h2>Feiertags-Manager (Webservice nach Bundesland → 3CX)</h2>
-          <span class="muted" id="hol-mgr-source">Quelle: feiertage-api.de</span>
+          <h2>Feiertags-Manager (Webservice nach Land &amp; Region → 3CX)</h2>
+          <span class="muted" id="hol-mgr-source">Quelle: feiertage-api.de / Nager.Date</span>
         </div>
 
         <div class="form-grid" style="margin-bottom:1rem;">
           <div class="field">
+            <label for="hol-country">Land (konfigurierbar via <code>.env</code>)</label>
+            <select id="hol-country">
+              <option value="DE" selected>DE — Germany (Deutschland)</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="hol-year">Jahr</label>
-            <select id="hol-year" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0.55rem 0.75rem;color:var(--text);">
+            <select id="hol-year">
               <option value="2026">2026</option>
               <option value="2027" selected>2027</option>
               <option value="2028">2028</option>
             </select>
           </div>
-          <div class="field">
-            <label for="hol-state">Bundesland</label>
-            <select id="hol-state" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0.55rem 0.75rem;color:var(--text);">
+          <div class="field field-full">
+            <label for="hol-state">Region / Bundesland / Kanton / State</label>
+            <select id="hol-state">
+              <option value="">Landesweit / Nationwide</option>
               <option value="BY" selected>BY — Bayern</option>
               <option value="TH">TH — Thüringen</option>
-              <option value="BW">BW — Baden-Württemberg</option>
-              <option value="BE">BE — Berlin</option>
-              <option value="BB">BB — Brandenburg</option>
-              <option value="HB">HB — Bremen</option>
-              <option value="HH">HH — Hamburg</option>
-              <option value="HE">HE — Hessen</option>
-              <option value="MV">MV — Mecklenburg-Vorpommern</option>
-              <option value="NI">NI — Niedersachsen</option>
-              <option value="NW">NW — Nordrhein-Westfalen</option>
-              <option value="RP">RP — Rheinland-Pfalz</option>
-              <option value="SL">SL — Saarland</option>
-              <option value="SN">SN — Sachsen</option>
-              <option value="ST">ST — Sachsen-Anhalt</option>
-              <option value="SH">SH — Schleswig-Holstein</option>
             </select>
           </div>
           <div class="field field-full">
@@ -789,6 +816,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/js/admin.js?v=7" defer></script>
+  <script src="/static/js/admin.js?v=8" defer></script>
 </body>
 </html>

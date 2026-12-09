@@ -48,6 +48,7 @@ class RawPbxData:
     groups: list[dict[str, Any]] = field(default_factory=list)
     inbound_rules: list[dict[str, Any]] = field(default_factory=list)
     holidays: list[dict[str, Any]] = field(default_factory=list)
+    backups: list[dict[str, Any]] = field(default_factory=list)
 
 
 class MockDataGenerator:
@@ -315,6 +316,7 @@ class DataCollector:
         self._call_log_backfilled: bool = False
         self._live_day_utc: str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         self._tracked_waiting: dict[str, dict[str, Any]] = {}
+        self._sys_alert_cooldowns: dict[str, float] = {}
 
     @property
     def data(self) -> RawPbxData:
@@ -535,7 +537,10 @@ class DataCollector:
                     {"RuleName": "Hauptnummer", "Data": "+493055500", "OfficeHoursDestination": {"To": "Queue", "Number": "800"}, "OutOfOfficeHoursDestination": {"To": "VoiceMail", "Number": "800"}},
                 ]
                 self._data.holidays = [
-                    {"Name": "Neujahr", "Group": "GRP0000", "Day": 1, "Month": 1, "DayEnd": 1, "MonthEnd": 1, "IsRecurrent": True},
+                    {"Id": 1, "Name": "Neujahr", "Group": "GRP0000", "Day": 1, "Month": 1, "DayEnd": 1, "MonthEnd": 1, "IsRecurrent": True},
+                ]
+                self._data.backups = [
+                    {"FileName": "3CXScheduledBackup.1.zip", "CreationTime": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"), "Size": 365_000_000},
                 ]
                 self._data.last_slow_poll = datetime.now(timezone.utc)
                 return
@@ -581,6 +586,7 @@ class DataCollector:
                 groups_res,
                 inbound_res,
                 holidays_res,
+                backups_res,
             ) = await asyncio.gather(
                 self._token_manager.request_json("GET", "/xapi/v1/Sbcs", timeout=10.0),
                 self._token_manager.request_json("GET", "/xapi/v1/SipDevices", timeout=12.0),
@@ -601,6 +607,7 @@ class DataCollector:
                 self._token_manager.request_json("GET", "/xapi/v1/Groups", timeout=10.0),
                 self._token_manager.request_json("GET", "/xapi/v1/InboundRules", timeout=12.0),
                 self._token_manager.request_json("GET", "/xapi/v1/Holidays", timeout=10.0),
+                self._token_manager.request_json("GET", "/xapi/v1/Backups", timeout=10.0),
                 return_exceptions=True,
             )
 
@@ -625,6 +632,10 @@ class DataCollector:
                 self._data.inbound_rules = _extract_odata_list(inbound_res)
             if not isinstance(holidays_res, Exception):
                 self._data.holidays = _extract_odata_list(holidays_res)
+            if not isinstance(backups_res, Exception):
+                self._data.backups = _extract_odata_list(backups_res)
+
+            await self._check_system_health_alerts()
 
             # Sync today's 3CX V20 ReportCallLogData (30-day backfill runs in its own background task)
             if self._history_supported:
@@ -645,6 +656,74 @@ class DataCollector:
             self._data.last_slow_poll = datetime.now(timezone.utc)
         except (httpx.HTTPError, RuntimeError, Exception) as exc:
             logger.warning("3CX slow poll failed: %s", exc)
+
+    async def _check_system_health_alerts(self) -> None:
+        """Fire optional 24/7 IT-Health webhook on SBC/Trunk/Service/Disk/Backup issues."""
+        webhook_url = self._settings.system_alert_webhook_url.strip()
+        if not webhook_url:
+            return
+
+        now_mono = time.monotonic()
+        cooldown = max(60, self._settings.system_alert_cooldown_sec)
+        findings: list[tuple[str, str]] = []
+
+        for sbc in self._data.sbcs:
+            if not bool(sbc.get("HasConnection", True)):
+                name = str(sbc.get("DisplayName") or sbc.get("Name") or "SBC")
+                findings.append((f"sbc_offline:{name}", f"SBC offline: {name}"))
+
+        for tr in self._data.trunks:
+            if not bool(tr.get("IsOnline", True)):
+                name = str(tr.get("AuthID") or tr.get("Number") or "Trunk")
+                findings.append((f"trunk_offline:{name}", f"SIP-Trunk offline: {name}"))
+
+        for svc in self._data.services:
+            if str(svc.get("Status") or "Running") != "Running":
+                name = str(svc.get("DisplayName") or svc.get("Name") or "Service")
+                findings.append((f"svc_down:{name}", f"3CX-Dienst gestoppt: {name}"))
+
+        disk_pct = int((self._data.system_status or {}).get("DiskUsage") or 0)
+        if disk_pct >= 85:
+            findings.append(("disk_high", f"3CX Festplatte kritisch: {disk_pct}% belegt"))
+
+        if self._data.backups:
+            latest_dt: datetime | None = None
+            for b in self._data.backups:
+                raw_ts = str(b.get("CreationTime") or "")
+                try:
+                    dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                    if latest_dt is None or dt > latest_dt:
+                        latest_dt = dt
+                except ValueError:
+                    continue
+            if latest_dt is not None:
+                age_hours = (datetime.now(timezone.utc) - latest_dt.astimezone(timezone.utc)).total_seconds() / 3600.0
+                if age_hours > self._settings.backup_max_age_hours:
+                    findings.append(
+                        ("backup_old", f"Letztes 3CX-Backup ist {int(age_hours)}h alt (Limit {self._settings.backup_max_age_hours}h)")
+                    )
+
+        due_msgs: list[str] = []
+        for key, msg in findings:
+            if now_mono - self._sys_alert_cooldowns.get(key, 0.0) >= cooldown:
+                self._sys_alert_cooldowns[key] = now_mono
+                due_msgs.append(msg)
+
+        if not due_msgs:
+            return
+
+        payload = {
+            "title": "SwitchBoard IT-Health Alert (3CX V20)",
+            "text": "\n".join(f"- {m}" for m in due_msgs),
+            "alerts": due_msgs,
+            "timestamp": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        }
+        try:
+            resp = await self._token_manager._client.post(webhook_url, json=payload, timeout=5.0)
+            resp.raise_for_status()
+            logger.info("IT-Health webhook sent (%d findings)", len(due_msgs))
+        except Exception as exc:
+            logger.warning("IT-Health webhook failed: %s", exc)
 
     async def _backfill_30_days(self) -> None:
         """Backfill the last 30 days day-by-day in the background without truncating rows."""

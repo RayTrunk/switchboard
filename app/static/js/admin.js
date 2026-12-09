@@ -41,6 +41,7 @@
       document.getElementById("tab-boards").classList.toggle("hidden", target !== "boards");
       if (target === "devices") loadDevicesSecurity();
       if (target === "routing") {
+        loadHolidayConfig();
         loadRoutingSites();
         loadControlAgents();
       }
@@ -232,6 +233,40 @@
               </div>`;
           })
           .join("");
+      }
+
+      // 3CX Backups & 24/7 IT-Health Webhook status
+      const pillHw = document.getElementById("pill-health-webhook");
+      if (pillHw) {
+        pillHw.textContent = data.system_alert_webhook_configured
+          ? "IT-Health-Webhook: Aktiv"
+          : "IT-Health-Webhook: Nicht konfiguriert (.env)";
+        pillHw.className = `pill ${data.system_alert_webhook_configured ? "ok" : ""}`;
+      }
+      const backups = data.backups || [];
+      const maxAgeH = data.backup_max_age_hours || 48;
+      const elBackups = document.getElementById("backups-tbody");
+      if (elBackups) {
+        if (!backups.length) {
+          elBackups.innerHTML = '<tr><td colspan="4" class="muted">Keine 3CX-Backups gefunden.</td></tr>';
+        } else {
+          elBackups.innerHTML = backups
+            .slice(0, 10)
+            .map((b) => {
+              const dt = b.created_at ? new Date(b.created_at) : null;
+              const ageH = dt ? Math.round((Date.now() - dt.getTime()) / 3600000) : 999;
+              const ok = ageH <= maxAgeH;
+              const ts = dt ? dt.toLocaleString("de-DE") : "—";
+              return `
+                <tr>
+                  <td><span class="status-badge ${ok ? "ok" : "warn"}">${ok ? "Aktuell" : `${ageH}h alt`}</span></td>
+                  <td><strong>${escapeHtml(b.filename)}</strong></td>
+                  <td>${escapeHtml(ts)}</td>
+                  <td class="num">${b.size_mb} MB</td>
+                </tr>`;
+            })
+            .join("");
+        }
       }
     } catch (_) {}
   }
@@ -906,20 +941,7 @@
 
       document.getElementById("dev-blocklist-kpi").textContent = String(data.blocklist_total ?? 0);
       document.getElementById("blocklist-meta").textContent = `Gesamt: ${data.blocklist_total ?? 0}`;
-      const bl = data.blocklist_recent || [];
-      document.getElementById("blocklist-tbody").innerHTML = bl.length
-        ? bl
-            .map((b) => {
-              const exp = b.expires_at ? new Date(b.expires_at).toLocaleDateString("de-DE") : "—";
-              return `
-          <tr>
-            <td style="font-family:monospace;">${escapeHtml(b.ip)}</td>
-            <td>${escapeHtml(b.added_by || b.description || "—")}</td>
-            <td>${escapeHtml(exp)}</td>
-          </tr>`;
-            })
-            .join("")
-        : '<tr><td colspan="3" class="muted">Keine Einträge.</td></tr>';
+      renderBlocklistRows(data.blocklist_recent || []);
 
       const bn = data.blacklist_numbers || [];
       document.getElementById("dev-blacknums-kpi").textContent = String(bn.length);
@@ -931,10 +953,11 @@
           <tr>
             <td><strong>${escapeHtml(n.number)}</strong></td>
             <td class="muted">${escapeHtml(n.description || "—")}</td>
+            <td><button class="btn btn-danger" data-del-blacknum="${escapeHtml(n.id || n.number)}">Entfernen</button></td>
           </tr>`
             )
             .join("")
-        : '<tr><td colspan="2" class="muted">Keine blockierten Rufnummern.</td></tr>';
+        : '<tr><td colspan="3" class="muted">Keine blockierten Rufnummern.</td></tr>';
 
       const pa = data.pbx_audit_log || [];
       document.getElementById("pbx-audit-meta").textContent = `${pa.length} Einträge`;
@@ -957,6 +980,95 @@
       showToast(`Geräte/Sicherheit Fehler: ${err.message}`);
     }
   }
+
+  function renderBlocklistRows(rows) {
+    document.getElementById("blocklist-tbody").innerHTML = rows.length
+      ? rows
+          .map((b) => {
+            const exp = b.expires_at ? new Date(b.expires_at).toLocaleDateString("de-DE") : "—";
+            const unblockBtn =
+              b.id != null
+                ? `<button class="btn btn-danger" data-unblock-id="${escapeHtml(b.id)}" data-unblock-ip="${escapeHtml(b.ip)}">Entsperren</button>`
+                : "—";
+            return `
+        <tr>
+          <td style="font-family:monospace;">${escapeHtml(b.ip)}</td>
+          <td>${escapeHtml(b.added_by || b.description || "—")}</td>
+          <td>${escapeHtml(exp)}</td>
+          <td>${unblockBtn}</td>
+        </tr>`;
+          })
+          .join("")
+      : '<tr><td colspan="4" class="muted">Keine Einträge gefunden.</td></tr>';
+  }
+
+  document.getElementById("blocklist-search-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const q = document.getElementById("blocklist-search-input").value.trim();
+    try {
+      const rows = await apiJson(`/api/admin/security/blocklist?q=${encodeURIComponent(q)}`);
+      renderBlocklistRows(rows);
+      showToast(`${rows.length} Blocklist-Treffer.`);
+    } catch (err) {
+      showToast(`Suche fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  document.getElementById("btn-blocklist-reset").addEventListener("click", () => {
+    document.getElementById("blocklist-search-input").value = "";
+    loadDevicesSecurity();
+  });
+
+  document.getElementById("blocklist-tbody").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-unblock-id]");
+    if (!btn) return;
+    const id = btn.dataset.unblockId;
+    const ip = btn.dataset.unblockIp;
+    if (!confirm(`IP "${ip}" wirklich aus der 3CX-Blocklist entsperren?`)) return;
+    try {
+      await apiJson(`/api/admin/security/blocklist/${encodeURIComponent(id)}?ip=${encodeURIComponent(ip)}`, {
+        method: "DELETE",
+      });
+      showToast(`IP ${ip} entsperrt (im Audit-Log protokolliert).`);
+      await loadDevicesSecurity();
+    } catch (err) {
+      showToast(`Entsperren fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  document.getElementById("blacklist-add-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const callerId = document.getElementById("bl-num-input").value.trim();
+    const desc = document.getElementById("bl-desc-input").value.trim();
+    if (!callerId) return;
+    try {
+      await apiJson("/api/admin/security/blacklist-numbers", {
+        method: "POST",
+        body: JSON.stringify({ caller_id: callerId, description: desc }),
+      });
+      ev.target.reset();
+      showToast(`Rufnummer ${callerId} gesperrt (im Audit-Log protokolliert).`);
+      await loadDevicesSecurity();
+    } catch (err) {
+      showToast(`Sperren fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  document.getElementById("blacknums-tbody").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-del-blacknum]");
+    if (!btn) return;
+    const numId = btn.dataset.delBlacknum;
+    if (!confirm(`Rufnummernsperre "${numId}" wirklich entfernen?`)) return;
+    try {
+      await apiJson(`/api/admin/security/blacklist-numbers/${encodeURIComponent(numId)}`, {
+        method: "DELETE",
+      });
+      showToast(`Sperre für ${numId} entfernt.`);
+      await loadDevicesSecurity();
+    } catch (err) {
+      showToast(`Fehler: ${err.message}`);
+    }
+  });
 
   function renderInboundTable(filterText = "") {
     const q = filterText.trim().toLowerCase();
@@ -1211,10 +1323,41 @@
   });
 
   // ------------------------------------------------------------------
-  // Feiertags-Manager (Webservice nach Bundesland -> 3CX)
+  // Feiertags-Manager (Multi-Country via .env -> 3CX)
   // ------------------------------------------------------------------
   let cachedGroupsForHolidays = [];
   let previewHolidays = [];
+  let holidayConfigLoaded = false;
+
+  async function loadHolidayConfig() {
+    if (holidayConfigLoaded) return;
+    try {
+      const cfg = await apiJson("/api/admin/holidays/config");
+      const sel = document.getElementById("hol-country");
+      sel.innerHTML = (cfg.countries || [])
+        .map(
+          (c) =>
+            `<option value="${escapeHtml(c.code)}" ${c.code === cfg.default_country ? "selected" : ""}>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</option>`
+        )
+        .join("");
+      holidayConfigLoaded = true;
+    } catch (_) {}
+  }
+
+  function populateHolidayRegions(regions, currentVal) {
+    const sel = document.getElementById("hol-state");
+    const opts = ['<option value="">Landesweit / Nationwide</option>'];
+    for (const r of regions || []) {
+      const selected = r.code === currentVal ? "selected" : "";
+      opts.push(`<option value="${escapeHtml(r.code)}" ${selected}>${escapeHtml(r.name)}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+  }
+
+  document.getElementById("hol-country").addEventListener("change", () => {
+    document.getElementById("hol-state").value = "";
+    document.getElementById("btn-hol-preview").click();
+  });
 
   function renderHolidayGroupChips(groups, filterText = "") {
     if (groups) cachedGroupsForHolidays = groups;
@@ -1271,17 +1414,20 @@
   });
 
   document.getElementById("btn-hol-preview").addEventListener("click", async () => {
+    await loadHolidayConfig();
+    const country = document.getElementById("hol-country").value;
     const year = document.getElementById("hol-year").value;
     const state = document.getElementById("hol-state").value;
     const groups = getSelectedHolidayGroups();
     const statusMsg = document.getElementById("hol-status-msg");
     statusMsg.textContent = "Lade Feiertage vom Webservice…";
     try {
-      const q = new URLSearchParams({ year, state, groups: groups.join(",") });
+      const q = new URLSearchParams({ year, country, state, groups: groups.join(",") });
       const data = await apiJson(`/api/admin/holidays/preview?${q.toString()}`);
       previewHolidays = data.holidays || [];
+      populateHolidayRegions(data.regions || [], data.state || "");
       document.getElementById("hol-mgr-source").textContent =
-        `Quelle: ${data.source} · ${data.state_name} (${data.year})`;
+        `Quelle: ${data.source} · ${data.country_name} / ${data.state_name} (${data.year})`;
 
       // Populate known HolidayPrompts datalist
       const dl = document.getElementById("hol-prompt-list");
@@ -1334,11 +1480,12 @@
       return;
     }
 
+    const country = document.getElementById("hol-country").value;
     const year = Number(document.getElementById("hol-year").value);
     const state = document.getElementById("hol-state").value;
     const holidayPrompt = document.getElementById("hol-prompt").value.trim();
 
-    if (!confirm(`${selected.length} Feiertag(e) (${state} ${year}) für ${groups.length} 3CX-Abteilung(en) wirklich anlegen?`)) {
+    if (!confirm(`${selected.length} Feiertag(e) (${country}${state ? "-" + state : ""} ${year}) für ${groups.length} 3CX-Abteilung(en) wirklich anlegen?`)) {
       return;
     }
 
@@ -1349,6 +1496,7 @@
         method: "POST",
         body: JSON.stringify({
           year,
+          country,
           state,
           groups,
           holiday_prompt: holidayPrompt,

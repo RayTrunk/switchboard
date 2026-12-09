@@ -42,6 +42,23 @@ class Settings(BaseSettings):
     verify_ssl: bool = Field(default=True, alias="VERIFY_SSL")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
+    # Multi-country public holiday sync (ISO-2 codes, e.g. DE,AT,CH,US,GB)
+    holiday_countries: str = Field(
+        default="DE,AT,CH,US,GB,NL,FR,IT,ES,PL,AU,CA",
+        alias="HOLIDAY_COUNTRIES",
+    )
+    default_holiday_country: str = Field(default="DE", alias="DEFAULT_HOLIDAY_COUNTRY")
+
+    # Optional 24/7 IT-Health Webhook (SBC/Trunk/Service/Disk/Backup alerts)
+    system_alert_webhook_url: str = Field(default="", alias="SYSTEM_ALERT_WEBHOOK_URL")
+    system_alert_cooldown_sec: int = Field(default=900, alias="SYSTEM_ALERT_COOLDOWN_SEC")
+    backup_max_age_hours: int = Field(default=48, alias="BACKUP_MAX_AGE_HOURS")
+
+    @property
+    def holiday_country_list(self) -> list[str]:
+        codes = [c.strip().upper() for c in self.holiday_countries.split(",") if len(c.strip()) == 2]
+        return codes or ["DE"]
+
     @field_validator("threecx_url")
     @classmethod
     def strip_trailing_slash(cls, value: str) -> str:

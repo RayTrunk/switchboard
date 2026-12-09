@@ -371,6 +371,21 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
             json={"group_number": "GRP0000", "mode": "ForceClosed"},
         ).status_code == 200
 
+        # v1.1 Security Actions (Blocklist search/unblock & Spam number add/delete) + Multi-Country Holidays + Backups
+        assert len(pdata.get("backups", [])) >= 1
+        assert "DownloadLink" not in json.dumps(pdata)
+        bl_search = client.get("/api/admin/security/blocklist?q=198.51", headers=headers)
+        assert bl_search.status_code == 200 and len(bl_search.json()) == 1
+        assert client.delete("/api/admin/security/blocklist/1?ip=198.51.100.23", headers=headers).status_code == 200
+        assert client.post(
+            "/api/admin/security/blacklist-numbers",
+            headers=headers,
+            json={"caller_id": "+49123456789", "description": "Spam test"},
+        ).status_code == 201
+        assert client.delete("/api/admin/security/blacklist-numbers/+49123456789", headers=headers).status_code == 200
+        hcfg = client.get("/api/admin/holidays/config", headers=headers)
+        assert hcfg.status_code == 200 and "DE" in [c["code"] for c in hcfg.json()["countries"]]
+
         # Delete created board
         del_resp = client.delete("/api/admin/boards/sales-tv", headers=headers)
         assert del_resp.status_code == 204

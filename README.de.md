@@ -33,14 +33,14 @@ Entwickelt mit **Python 3.12+ / FastAPI**, **SQLite (WAL)** und reinem **HTML5 /
 - **24/7-Resilienz:** Server-Sent Events (SSE) mit SHA-256-Diff-Push, 15s-UTC-Heartbeat, >30s-Disconnect-Overlay und automatischem Exponential-Backoff-Reconnect (2s, 5s, 10s, 30s).
 
 ### 2. Admin Command Center (`/admin`, HTTP Basic Auth)
-- **Anlagen-Status:** 3CX-Version, Lizenz- & Wartungsablauf, parallele Gespräche vs. Limit, registrierte Nebenstellen, SIP-Trunks (Online/Offline), 3CX-Dienste (Status & RAM), aktive Gespräche live, aktuelle EventLogs & API-Latenz.
-- **Geräte & Sicherheit:** Status aller **SBCs** (Filialen/Außenstellen), durchsuchbare **IP-Telefone / SIP-Geräte** (Hersteller, Modell, MAC, IP, Firmware-Update-Hinweis), **IP-Blocklist**, blockierte Rufnummern & **3CX Admin-Audit-Log** *(Geräte- und SBC-Passwörter werden im Backend strikt ausgefiltert)*.
+- **Anlagen-Status:** 3CX-Version, Lizenz- & Wartungsablauf, parallele Gespräche vs. Limit, registrierte Nebenstellen, SIP-Trunks (Online/Offline), 3CX-Dienste (Status & RAM), **3CX-Backup-Überwachung**, aktive Gespräche live, aktuelle EventLogs, API-Latenz & optionaler **24/7 IT-Health-Webhook** (Alarm bei SBC-/Trunk-/Dienst-Ausfall, Festplatte ≥ 85 % oder veraltetem Backup).
+- **Geräte & Sicherheit:** Status aller **SBCs** (Filialen/Außenstellen), durchsuchbare **IP-Telefone / SIP-Geräte** (Hersteller, Modell, MAC, IP, Firmware-Update-Hinweis), **durchsuchbare IP-Blocklist mit 1-Klick-Entsperrung**, **Spam-Rufnummern sperren & entfernen** sowie **3CX Admin-Audit-Log** *(Geräte-, SBC- & Backup-Tokens werden im Backend strikt ausgefiltert)*.
 - **Langzeit-Auswertungen (DSGVO- & Betriebsrats-konform):**
   - Automatischer tagesweiser 30-Tage-Sync aus 3CX `ReportCallLogData` lokal in SQLite (Anrufer-Rufnummern werden niemals gespeichert).
   - Zeitraum- & Queue-Filter, Trend-Delta zur Vorperiode, **Peak-Heatmap** (Mo–So × 07–20 Uhr), Tagesverlauf, Excel-DE-kompatibler **CSV-Export** (UTF-8 BOM / `;`), **PDF-Druckansicht**, erweiterte 3CX-Berichte (Rufgruppen, Rückrufe, SLA-Verstöße) und automatische **Webhook-Berichtszeitpläne**.
   - **Audit-geschützte Agenten-Auswertung:** Personenbezogene Kennzahlen sind standardmäßig ausgeblendet und nur auf ausdrückliches Verlangen mit schriftlicher Pflicht-Begründung (≥ 10 Zeichen) abrufbar — jeder Zugriff wird dauerhaft im unveränderlichen **Audit-Log** protokolliert.
 - **Routing & Standorte:**
-  - **Feiertags-Manager nach Bundesland:** Lädt deutsche Feiertage für alle 16 Bundesländer (`feiertage-api.de`, Fallback `date.nager.at`), prüft auf Duplikate in 3CX, speichert das Bundesland je Abteilung und legt/löscht Feiertage direkt per 3CX XAPI.
+  - **Internationaler Feiertags-Manager:** Unterstützt **204 Länder** inkl. Bundesländer/Kantone/States (per `.env` `HOLIDAY_COUNTRIES` konfigurierbar via `feiertage-api.de` & `date.nager.at`), prüft auf Duplikate in 3CX, speichert die Region je Abteilung und legt/löscht Feiertage direkt per 3CX XAPI.
   - **Teamleiter-Steuerung:** Queue-Agenten per Klick ein-/ausbuchen (`QueueStatus`) und Geschäftszeiten-Override (`Default`, `ForceOpened`, `ForceClosed`, `ForceBreak`, `ForceHoliday`) je Standort — jede Änderung wird im Audit-Log protokolliert.
   - Durchsuchbare **DID-/Inbound-Routing-Dokumentation** & Rufgruppen-Übersicht.
 - **Wallboards:** Beliebig viele Boards verwalten, Queues zuordnen, SLA-Grenzwerte definieren, Read-Only-Keys rotieren, Webhooks testen & Kiosk-URL kopieren.
@@ -155,6 +155,10 @@ location / {
 | `SLOW_POLL_INTERVAL_SEC` | System-/Statistik-Intervall (Sekunden) | `45` |
 | `HEARTBEAT_INTERVAL_SEC` | SSE-Heartbeat-Intervall (Sekunden) | `15` |
 | `VERIFY_SSL` | 3CX-SSL-Zertifikat prüfen (`true`/`false`) | `true` |
+| `HOLIDAY_COUNTRIES` | Aktivierte Länder im Feiertags-Manager (ISO-2 kommagetrennt) | `DE,AT,CH,US,GB,...` |
+| `DEFAULT_HOLIDAY_COUNTRY` | Standard-Land im Feiertags-Manager | `DE` |
+| `SYSTEM_ALERT_WEBHOOK_URL` | Optionaler 24/7 IT-Health-Webhook (SBC/Trunk/Dienst/Disk/Backup) | — |
+| `BACKUP_MAX_AGE_HOURS` | Max. zulässiges 3CX-Backup-Alter vor Warnung/Alarm | `48` |
 
 ---
 
