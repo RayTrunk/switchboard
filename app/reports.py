@@ -15,6 +15,7 @@ import httpx
 
 from app.database import Database
 from app.models import ReportScheduleRecord
+from app.security import sanitize_csv_cell
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +34,14 @@ def build_queue_report_csv(overview: dict[str, Any]) -> str:
 
     writer.writerow(["3CX V20 Wallboard - Queue-Auswertung (anonymisiert)"])
     writer.writerow(["Zeitraum", f"{overview['date_from']} bis {overview['date_to']}"])
-    writer.writerow(["Queue-Filter", overview.get("queue_filter") or "Alle Queues"])
+    writer.writerow(["Queue-Filter", sanitize_csv_cell(overview.get("queue_filter") or "Alle Queues")])
     writer.writerow([])
 
     writer.writerow(["Queue-Nr", "Queue-Name", "Gesamt", "Angenommen", "Abgebrochen", "Abbruchquote (%)", "Ø Wartezeit (s)", "Max Wartezeit (s)", "SLA (%)"])
     for q in overview.get("queues", []):
         writer.writerow([
-            q["queue_number"],
-            q["queue_name"],
+            sanitize_csv_cell(q["queue_number"]),
+            sanitize_csv_cell(q["queue_name"]),
             q["total_calls"],
             q["answered"],
             q["abandoned"],

@@ -108,12 +108,20 @@ EOF
   chmod 600 "${INSTALL_DIR}/.env"
 else
   echo "[4/5] Keeping existing ${INSTALL_DIR}/.env"
-  PORT="$(grep -E '^PORT=' "${INSTALL_DIR}/.env" | cut -d= -f2 || echo "${PORT_DEFAULT}")"
+  PORT="$(grep -E '^PORT=' "${INSTALL_DIR}/.env" | head -n1 | cut -d= -f2 | tr -d '[:space:]' || echo "${PORT_DEFAULT}")"
   PORT="${PORT:-${PORT_DEFAULT}}"
 fi
 
+if ! [[ "${PORT}" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
+  echo "Invalid PORT '${PORT}' in .env — falling back to ${PORT_DEFAULT}."
+  PORT="${PORT_DEFAULT}"
+fi
+
 mkdir -p "${INSTALL_DIR}/data"
-chown -R "${SERVICE_USER}:${SERVICE_USER}" "${INSTALL_DIR}"
+chown -R root:root "${INSTALL_DIR}"
+chown -R "${SERVICE_USER}:${SERVICE_USER}" "${INSTALL_DIR}/data"
+chown root:"${SERVICE_USER}" "${INSTALL_DIR}/.env"
+chmod 640 "${INSTALL_DIR}/.env"
 
 # 6. Install and start systemd service
 echo "[5/5] Installing systemd service (switchboard.service)..."

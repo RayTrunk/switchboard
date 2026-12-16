@@ -157,6 +157,30 @@ class Database:
                 is_secret INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS contacts_cache (
+                id INTEGER PRIMARY KEY,
+                first_name TEXT NOT NULL DEFAULT '',
+                last_name TEXT NOT NULL DEFAULT '',
+                company_name TEXT NOT NULL DEFAULT '',
+                business TEXT NOT NULL DEFAULT '',
+                business2 TEXT NOT NULL DEFAULT '',
+                phone_number TEXT NOT NULL DEFAULT '',
+                mobile2 TEXT NOT NULL DEFAULT '',
+                home TEXT NOT NULL DEFAULT '',
+                business_fax TEXT NOT NULL DEFAULT '',
+                other TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                department TEXT NOT NULL DEFAULT '',
+                tag TEXT NOT NULL DEFAULT '',
+                synced_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_contacts_lastname ON contacts_cache(last_name COLLATE NOCASE, first_name COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts_cache(company_name COLLATE NOCASE, last_name COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_contacts_business ON contacts_cache(business);
+            CREATE INDEX IF NOT EXISTS idx_contacts_mobile ON contacts_cache(phone_number);
             """
         )
         await self.conn.commit()
@@ -825,3 +849,178 @@ class Database:
                 (key, value, 1 if is_secret else 0, now),
             )
         await self.conn.commit()
+
+    # ------------------------------------------------------------------
+    # Local 3CX Phonebook Cache (contacts_cache)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _row_to_contact(r: aiosqlite.Row) -> dict[str, Any]:
+        return {
+            "id": int(r["id"]),
+            "first_name": str(r["first_name"] or ""),
+            "last_name": str(r["last_name"] or ""),
+            "company_name": str(r["company_name"] or ""),
+            "business": str(r["business"] or ""),
+            "business2": str(r["business2"] or ""),
+            "phone_number": str(r["phone_number"] or ""),
+            "mobile2": str(r["mobile2"] or ""),
+            "home": str(r["home"] or ""),
+            "business_fax": str(r["business_fax"] or ""),
+            "other": str(r["other"] or ""),
+            "email": str(r["email"] or ""),
+            "title": str(r["title"] or ""),
+            "department": str(r["department"] or ""),
+            "tag": str(r["tag"] or ""),
+        }
+
+    async def replace_contacts_cache(self, contacts: list[dict[str, Any]]) -> int:
+        """Atomically replace all cached 3CX contacts."""
+        now = _utc_now_iso()
+        await self.conn.execute("DELETE FROM contacts_cache;")
+        rows = [
+            (
+                int(c.get("id") or c.get("Id") or 0),
+                str(c.get("first_name", c.get("FirstName")) or ""),
+                str(c.get("last_name", c.get("LastName")) or ""),
+                str(c.get("company_name", c.get("CompanyName")) or ""),
+                str(c.get("business", c.get("Business")) or ""),
+                str(c.get("business2", c.get("Business2")) or ""),
+                str(c.get("phone_number", c.get("PhoneNumber")) or ""),
+                str(c.get("mobile2", c.get("Mobile2")) or ""),
+                str(c.get("home", c.get("Home")) or ""),
+                str(c.get("business_fax", c.get("BusinessFax")) or ""),
+                str(c.get("other", c.get("Other")) or ""),
+                str(c.get("email", c.get("Email")) or ""),
+                str(c.get("title", c.get("Title")) or ""),
+                str(c.get("department", c.get("Department")) or ""),
+                str(c.get("tag", c.get("Tag")) or ""),
+                now,
+            )
+            for c in contacts
+            if (c.get("id") or c.get("Id")) is not None
+        ]
+        if rows:
+            await self.conn.executemany(
+                """
+                INSERT OR REPLACE INTO contacts_cache (
+                    id, first_name, last_name, company_name, business, business2,
+                    phone_number, mobile2, home, business_fax, other, email,
+                    title, department, tag, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                rows,
+            )
+        await self.set_app_settings([("contacts_last_synced_at", now, False)])
+        return len(rows)
+
+    async def upsert_contact_cache(self, c: dict[str, Any]) -> None:
+        cid = c.get("id") or c.get("Id")
+        if cid is None:
+            return
+        now = _utc_now_iso()
+        await self.conn.execute(
+            """
+            INSERT OR REPLACE INTO contacts_cache (
+                id, first_name, last_name, company_name, business, business2,
+                phone_number, mobile2, home, business_fax, other, email,
+                title, department, tag, synced_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                int(cid),
+                str(c.get("first_name", c.get("FirstName")) or ""),
+                str(c.get("last_name", c.get("LastName")) or ""),
+                str(c.get("company_name", c.get("CompanyName")) or ""),
+                str(c.get("business", c.get("Business")) or ""),
+                str(c.get("business2", c.get("Business2")) or ""),
+                str(c.get("phone_number", c.get("PhoneNumber")) or ""),
+                str(c.get("mobile2", c.get("Mobile2")) or ""),
+                str(c.get("home", c.get("Home")) or ""),
+                str(c.get("business_fax", c.get("BusinessFax")) or ""),
+                str(c.get("other", c.get("Other")) or ""),
+                str(c.get("email", c.get("Email")) or ""),
+                str(c.get("title", c.get("Title")) or ""),
+                str(c.get("department", c.get("Department")) or ""),
+                str(c.get("tag", c.get("Tag")) or ""),
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def delete_contact_cache(self, contact_id: int) -> None:
+        await self.conn.execute("DELETE FROM contacts_cache WHERE id = ?;", (contact_id,))
+        await self.conn.commit()
+
+    async def get_contacts_cache_meta(self) -> dict[str, Any]:
+        cur = await self.conn.execute("SELECT COUNT(*) AS cnt, MAX(synced_at) AS last_ts FROM contacts_cache;")
+        row = await cur.fetchone()
+        cnt = int(row["cnt"] or 0) if row else 0
+        stored = await self.get_all_app_settings()
+        last_synced = stored.get("contacts_last_synced_at", ("", False))[0] or (str(row["last_ts"] or "") if row else "")
+        return {"count": cnt, "last_synced_at": last_synced or None}
+
+    async def contact_exists_in_cache(self, business: str, mobile: str) -> bool:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if business:
+            clauses.append("business = ?")
+            params.append(business)
+        if mobile:
+            clauses.append("phone_number = ?")
+            params.append(mobile)
+        if not clauses:
+            return False
+        cur = await self.conn.execute(
+            f"SELECT 1 FROM contacts_cache WHERE {' OR '.join(clauses)} LIMIT 1;",
+            params,
+        )
+        return (await cur.fetchone()) is not None
+
+    async def query_contacts_cache(
+        self,
+        *,
+        q: str = "",
+        letter: str = "",
+        sort: str = "lastname",
+        skip: int = 0,
+        top: int = 50,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        where_parts: list[str] = []
+        params: list[Any] = []
+        needle = q.strip()
+        if needle:
+            like = f"%{needle}%"
+            where_parts.append(
+                "(first_name LIKE ? COLLATE NOCASE OR last_name LIKE ? COLLATE NOCASE "
+                "OR company_name LIKE ? COLLATE NOCASE OR business LIKE ? COLLATE NOCASE "
+                "OR phone_number LIKE ? COLLATE NOCASE OR email LIKE ? COLLATE NOCASE "
+                "OR tag LIKE ? COLLATE NOCASE)"
+            )
+            params.extend([like] * 7)
+        ltr = letter.strip().upper()
+        if len(ltr) == 1 and ltr.isalpha():
+            pref = f"{ltr}%"
+            where_parts.append(
+                "(last_name LIKE ? COLLATE NOCASE OR company_name LIKE ? COLLATE NOCASE OR first_name LIKE ? COLLATE NOCASE)"
+            )
+            params.extend([pref, pref, pref])
+
+        where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
+        order_map = {
+            "lastname": "last_name COLLATE NOCASE ASC, first_name COLLATE NOCASE ASC",
+            "company": "company_name COLLATE NOCASE ASC, last_name COLLATE NOCASE ASC",
+            "newest": "id DESC",
+        }
+        order_sql = order_map.get(sort, order_map["lastname"])
+
+        cnt_cur = await self.conn.execute(f"SELECT COUNT(*) AS cnt FROM contacts_cache {where_sql};", params)
+        cnt_row = await cnt_cur.fetchone()
+        total = int(cnt_row["cnt"] or 0) if cnt_row else 0
+
+        cur = await self.conn.execute(
+            f"SELECT * FROM contacts_cache {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?;",
+            [*params, top, skip],
+        )
+        rows = [self._row_to_contact(r) for r in await cur.fetchall()]
+        return total, rows

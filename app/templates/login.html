@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SwitchBoard — Anmeldung</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=14" />
+  <style>
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem;
+    }
+    .login-card {
+      width: min(410px, 100%);
+      background: var(--glass-bg);
+      -webkit-backdrop-filter: blur(28px) saturate(1.45);
+      backdrop-filter: blur(28px) saturate(1.45);
+      border: 1px solid var(--glass-border);
+      border-radius: 20px;
+      box-shadow: var(--glass-shadow);
+      padding: 2rem 1.85rem 1.75rem;
+    }
+    .login-logo {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 1.25rem;
+    }
+    .login-sub {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin: 0 0 1.4rem;
+    }
+    .login-form {
+      display: grid;
+      gap: 0.95rem;
+    }
+    .login-err {
+      background: rgba(255, 69, 58, 0.14);
+      border: 1px solid rgba(255, 69, 58, 0.42);
+      color: var(--crit);
+      border-radius: 10px;
+      padding: 0.65rem 0.85rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    .login-btn {
+      width: 100%;
+      justify-content: center;
+      padding: 0.72rem 1rem;
+      font-size: 0.95rem;
+      margin-top: 0.25rem;
+    }
+    .login-foot {
+      text-align: center;
+      margin-top: 1.25rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="login-card" style="position:relative;">
+    <select data-lang-switcher aria-label="Sprache" style="position:absolute;top:1rem;right:1rem;background:var(--field-bg);border:1px solid var(--separator-strong);border-radius:999px;padding:0.2rem 0.5rem;color:var(--text);font-size:0.76rem;font-weight:600;">
+      <option value="de">DE</option>
+      <option value="en">EN</option>
+    </select>
+    <div class="login-logo">
+      <picture>
+        <source srcset="/static/img/logo-light.svg" media="(prefers-color-scheme: light)" />
+        <img src="/static/img/logo-dark.svg" alt="SwitchBoard" height="40" style="display:block;width:auto;" />
+      </picture>
+    </div>
+    <p class="login-sub">Melde dich mit deinem SwitchBoard-Zugang an.</p>
+
+    <form id="login-form" class="login-form" novalidate>
+      <div id="login-error" class="login-err hidden" role="alert"></div>
+      <div class="field">
+        <label for="login-user">Benutzername</label>
+        <input id="login-user" type="text" autocomplete="username" required autofocus placeholder="z. B. admin" />
+      </div>
+      <div class="field">
+        <label for="login-pass">Passwort</label>
+        <input id="login-pass" type="password" autocomplete="current-password" required placeholder="••••••••" />
+      </div>
+      <button id="login-submit" type="submit" class="btn btn-primary login-btn">Anmelden</button>
+    </form>
+
+    <div class="login-foot">SwitchBoard Multi-Tenant · 3CX V20 Wallboard &amp; Admin</div>
+  </main>
+
+  <script src="/static/js/i18n.js?v=1" defer></script>
+  <script src="/static/js/login.js?v=1" defer></script>
+</body>
+</html>

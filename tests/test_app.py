@@ -23,7 +23,10 @@ from app.models import BoardCreate, WallboardState
 
 def _basic_auth_header(user: str, password: str) -> dict[str, str]:
     token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
-    return {"Authorization": f"Basic {token}"}
+    return {
+        "Authorization": f"Basic {token}",
+        "X-Requested-With": "SwitchBoard",
+    }
 
 
 def test_parse_duration_seconds():
@@ -188,8 +191,11 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
         assert hdata["mock_mode"] is True
         assert "THREECX_API_KEY" not in json.dumps(hdata)
 
-        # Admin requires HTTP Basic Auth
-        assert client.get("/admin").status_code == 401
+        # Admin page redirects to /login when unauthenticated; API returns 401
+        admin_redir = client.get("/admin", follow_redirects=False)
+        assert admin_redir.status_code == 302
+        assert admin_redir.headers["location"] == "/login"
+        assert client.get("/login").status_code == 200
         assert client.get("/api/admin/boards").status_code == 401
 
         # Admin list contains seeded default board 'main'
@@ -401,6 +407,8 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
             json={
                 "spam_provider": "ipqs",
                 "spam_api_key": "super-secret-ipqs-token-xyz",
+                "ui_language": "en",
+                "contacts_sync_interval_min": 180,
                 "admin_pass": "new-strong-password-2026",
             },
         )
@@ -414,6 +422,8 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
         sdata = get_set.json()
         assert sdata["has_spam_api_key"] is True
         assert sdata["has_custom_admin_pass"] is True
+        assert sdata["ui_language"] == "en"
+        assert sdata["contacts_sync_interval_min"] == 180
         assert "super-secret-ipqs-token-xyz" not in json.dumps(sdata)
         assert "new-strong-password-2026" not in json.dumps(sdata)
 
@@ -422,6 +432,246 @@ def test_app_endpoints_admin_crud_and_sse(tmp_path: Path):
         assert b"super-secret-ipqs-token-xyz" not in db_bytes
         assert b"new-strong-password-2026" not in db_bytes
 
+        # Contacts CRUD + Local SQLite Cache + Sync + Sort/Letter + 3CX CSV Export & Duplicate-Safe Import
+        cl = client.get("/api/admin/contacts?sort=company", headers=new_headers).json()
+        assert cl["total"] >= 2
+        assert cl["cached"] is True
+        assert cl["sync_interval_min"] == 180
+        csync = client.post("/api/admin/contacts/sync", headers=new_headers)
+        assert csync.status_code == 200 and csync.json()["ok"] is True
+        cl_letter = client.get("/api/admin/contacts?sort=lastname&letter=M", headers=new_headers).json()
+        assert cl_letter["total"] >= 0
+        cexp = client.get("/api/admin/contacts/export.csv", headers=new_headers)
+        assert cexp.status_code == 200
+        assert "FirstName,LastName,Company,Mobile" in cexp.text
+        created_c = client.post(
+            "/api/admin/contacts",
+            headers=new_headers,
+            json={"first_name": "Lisa", "last_name": "Test", "company_name": "Test AG", "business": "+4930111", "tag": "VIP"},
+        )
+        assert created_c.status_code == 201
+        cid = created_c.json()["id"]
+        assert client.patch(f"/api/admin/contacts/{cid}", headers=new_headers, json={"first_name": "Lisa", "last_name": "Neu"}).status_code == 200
+        assert client.delete(f"/api/admin/contacts/{cid}", headers=new_headers).status_code == 200
+        imp = client.post(
+            "/api/admin/contacts/import-csv",
+            headers=new_headers,
+            json={"csv_text": "Vorname;Nachname;Firma;Telefon\nTom;Mueller;Demo GmbH;+4930222", "skip_duplicates": True},
+        )
+        assert imp.status_code == 200 and imp.json()["created"] == 1
+        imp_dup = client.post(
+            "/api/admin/contacts/import-csv",
+            headers=new_headers,
+            json={"csv_text": "FirstName,LastName,Company,Business\nTom,Mueller,Demo GmbH,+4930222", "skip_duplicates": True},
+        )
+        assert imp_dup.status_code == 200 and imp_dup.json()["skipped"] == 1
+
+        users_p = client.get("/api/admin/team-control/users", headers=new_headers).json()
+        assert len(users_p) >= 1
+        assert client.post(
+            "/api/admin/team-control/user-profile",
+            headers=new_headers,
+            json={"extension": users_p[0]["extension"], "profile": "Out of office"},
+        ).status_code == 200
+        assert "emergency_locations" in client.get("/api/admin/routing-sites", headers=new_headers).json()
+        assert "queue_staffing" in client.get("/api/admin/reports/extended", headers=new_headers).json()
+
         # Delete created board (using new password)
         del_resp = client.delete("/api/admin/boards/sales-tv", headers=new_headers)
         assert del_resp.status_code == 204
+
+
+def test_security_controls(tmp_path: Path):
+    """Regression tests for CSRF, headers, static isolation, SSRF, path traversal, CSV injection, and rate limiting."""
+    from app.security import sanitize_csv_cell
+
+    # CSV formula injection neutralization (while keeping valid E.164 numbers intact)
+    assert sanitize_csv_cell("=CMD|' /C calc'!A0").startswith("'")
+    assert sanitize_csv_cell("@SUM(1+1)").startswith("'")
+    assert sanitize_csv_cell("+cmd|' /C calc'!A0").startswith("'")
+    assert sanitize_csv_cell("+4930123456") == "+4930123456"
+
+    settings = Settings(
+        MOCK_MODE=True,
+        ADMIN_USER="admin",
+        ADMIN_PASS="StrongPass2026!",
+        THREECX_URL="https://pbx.example.com",
+        THREECX_CLIENT_ID="cid",
+        THREECX_API_KEY="stored-3cx-secret",
+        DATABASE_PATH=str(tmp_path / "sec.db"),
+        FAST_POLL_INTERVAL_SEC=10.0,
+        SLOW_POLL_INTERVAL_SEC=60.0,
+    )
+    app = create_app(settings)
+    headers = _basic_auth_header("admin", "StrongPass2026!")
+    raw_auth_only = {"Authorization": headers["Authorization"]}
+
+    with TestClient(app) as client:
+        # 1. Security headers present on responses
+        h = client.get("/health")
+        assert h.headers.get("x-frame-options") == "DENY"
+        assert h.headers.get("x-content-type-options") == "nosniff"
+        assert h.headers.get("referrer-policy") == "no-referrer"
+        assert "frame-ancestors 'none'" in (h.headers.get("content-security-policy") or "")
+
+        # 2. Templates are no longer exposed under /static/
+        assert client.get("/static/admin.html").status_code == 404
+        assert client.get("/static/wallboard.html").status_code == 404
+
+        # 3. CSRF protection blocks simple cross-site POST (no X-Requested-With & non-JSON Content-Type) or cross-site Sec-Fetch-Site
+        csrf_no_hdr = client.post(
+            "/api/admin/boards",
+            headers={**raw_auth_only, "Content-Type": "text/plain"},
+            content='{"slug": "csrf-test", "name": "CSRF"}',
+        )
+        assert csrf_no_hdr.status_code == 403
+        csrf_cross = client.post(
+            "/api/admin/boards",
+            headers={**headers, "Sec-Fetch-Site": "cross-site"},
+            json={"slug": "csrf-test", "name": "CSRF"},
+        )
+        assert csrf_cross.status_code == 403
+
+        # 4. Path traversal blocked on BlackListNumbers DELETE
+        trav = client.delete(
+            "/api/admin/security/blacklist-numbers/..%2FUsers(1)",
+            headers=headers,
+        )
+        assert trav.status_code == 400
+
+        # 5. SSRF blocked for loopback / cloud metadata in board webhooks and test-3cx
+        ssrf_board = client.post(
+            "/api/admin/boards",
+            headers=headers,
+            json={"slug": "ssrf-b", "name": "SSRF", "webhook_url": "http://169.254.169.254/latest/meta-data"},
+        )
+        assert ssrf_board.status_code == 422
+
+        ssrf_3cx = client.post(
+            "/api/admin/settings/test-3cx",
+            headers=headers,
+            json={"threecx_url": "http://127.0.0.1:8080"},
+        )
+        assert ssrf_3cx.status_code == 400
+
+        # 6. Secret exfiltration blocked: changing threecx_url without re-supplying threecx_api_key is rejected
+        exfil_test = client.post(
+            "/api/admin/settings/test-3cx",
+            headers=headers,
+            json={"threecx_url": "https://attacker.example.com"},
+        )
+        assert exfil_test.status_code == 400
+
+        exfil_put = client.put(
+            "/api/admin/settings",
+            headers=headers,
+            json={"threecx_url": "https://attacker.example.com"},
+        )
+        assert exfil_put.status_code == 400
+
+        # 7. Basic Auth rate limiting returns 429 after 10 failures
+        bad_headers = _basic_auth_header("admin", "wrong-pass")
+        for _ in range(10):
+            assert client.get("/api/admin/boards", headers=bad_headers).status_code == 401
+        assert client.get("/api/admin/boards", headers=bad_headers).status_code == 429
+
+
+def test_multi_tenant_isolation_and_rbac(tmp_path: Path):
+    """Verify multi-tenant DB isolation, cookie session login/logout, tenant switching, and RBAC."""
+    settings = Settings(
+        MOCK_MODE=True,
+        ADMIN_USER="superadmin",
+        ADMIN_PASS="SuperSecret2026!",
+        DATABASE_PATH=str(tmp_path / "wallboard.db"),
+        FAST_POLL_INTERVAL_SEC=10.0,
+        SLOW_POLL_INTERVAL_SEC=60.0,
+    )
+    app = create_app(settings)
+    xrw = {"X-Requested-With": "SwitchBoard"}
+
+    with TestClient(app) as client:
+        # 1. Cookie session login as superadmin
+        login_res = client.post(
+            "/api/auth/login",
+            headers=xrw,
+            json={"username": "superadmin", "password": "SuperSecret2026!"},
+        )
+        assert login_res.status_code == 200
+        assert "sb_session" in client.cookies
+        assert client.get("/admin").status_code == 200
+
+        me = client.get("/api/auth/me").json()
+        assert me["user"]["role"] == "superadmin"
+        assert me["tenant"]["slug"] == "default"
+
+        # 2. Superadmin creates a second isolated tenant 'kunde-b' with its own admin
+        ct = client.post(
+            "/api/admin/tenants",
+            headers=xrw,
+            json={
+                "slug": "kunde-b",
+                "name": "Kunde B GmbH",
+                "mock_mode": True,
+                "admin_username": "admin-b",
+                "admin_password": "KundeBPass2026!",
+            },
+        )
+        assert ct.status_code == 201
+        tenant_b = ct.json()
+        assert tenant_b["slug"] == "kunde-b"
+
+        # Create a board in 'default' tenant
+        b_def = client.post(
+            "/api/admin/boards",
+            headers=xrw,
+            json={"slug": "only-default", "name": "Nur Default"},
+        )
+        assert b_def.status_code == 201
+        default_token = b_def.json()["read_only_token"]
+
+        # 3. Switch superadmin session to 'kunde-b' -> 'only-default' MUST NOT exist there!
+        sw = client.post("/api/auth/switch-tenant", headers=xrw, json={"tenant_id": tenant_b["id"]})
+        assert sw.status_code == 200
+        b_list_b = client.get("/api/admin/boards").json()
+        assert all(b["slug"] != "only-default" for b in b_list_b)
+        b_main_token = b_list_b[0]["read_only_token"]
+
+        # Tenant B kiosk URL works with B's token and rejects default's token
+        assert client.get(f"/t/kunde-b/board/main?key={b_main_token}").status_code == 200
+        assert client.get(f"/t/kunde-b/board/main?key={default_token}").status_code == 403
+
+        # 4. Logout superadmin and log in as Tenant B admin ('admin-b')
+        assert client.post("/api/auth/logout", headers=xrw).status_code == 200
+        assert client.get("/api/admin/boards").status_code == 401
+
+        login_b = client.post(
+            "/api/auth/login",
+            headers=xrw,
+            json={"username": "admin-b", "password": "KundeBPass2026!"},
+        )
+        assert login_b.status_code == 200
+        assert login_b.json()["tenant"]["slug"] == "kunde-b"
+
+        # Tenant admin CANNOT access superadmin tenant routes
+        assert client.get("/api/admin/tenants").status_code == 403
+        assert client.post("/api/auth/switch-tenant", headers=xrw, json={"tenant_id": 1}).status_code == 403
+
+        # Tenant admin CAN create a teamlead user in their own tenant
+        cu = client.post(
+            "/api/admin/users",
+            headers=xrw,
+            json={"username": "tl-b", "display_name": "Teamleiter B", "password": "TeamPass2026!", "role": "teamlead"},
+        )
+        assert cu.status_code == 201
+
+        # 5. Teamlead RBAC: can view boards/status, CANNOT access settings or users
+        tl_headers = _basic_auth_header("tl-b", "TeamPass2026!")
+        client.cookies.clear()
+        assert client.get("/api/admin/boards", headers=tl_headers).status_code == 200
+        assert client.get("/api/admin/settings", headers=tl_headers).status_code == 403
+        assert client.get("/api/admin/users", headers=tl_headers).status_code == 403
+
+        # 6. Superadmin deletes 'kunde-b' cleanly
+        sa_headers = _basic_auth_header("superadmin", "SuperSecret2026!")
+        assert client.delete(f"/api/admin/tenants/{tenant_b['id']}", headers=sa_headers).status_code == 204
+        assert client.get(f"/t/kunde-b/board/main?key={b_main_token}").status_code == 403

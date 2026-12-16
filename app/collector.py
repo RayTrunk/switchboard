@@ -49,6 +49,7 @@ class RawPbxData:
     inbound_rules: list[dict[str, Any]] = field(default_factory=list)
     holidays: list[dict[str, Any]] = field(default_factory=list)
     backups: list[dict[str, Any]] = field(default_factory=list)
+    emergency_locations: list[dict[str, Any]] = field(default_factory=list)
 
 
 class MockDataGenerator:
@@ -302,11 +303,13 @@ class DataCollector:
         token_manager: TokenManager,
         on_update: Callable[[RawPbxData], Awaitable[None]] | None = None,
         on_call_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        is_active_fn: Callable[[], bool] | None = None,
     ) -> None:
         self._settings = settings
         self._token_manager = token_manager
         self._on_update = on_update
         self._on_call_event = on_call_event
+        self._is_active_fn = is_active_fn
         self._data = RawPbxData(mock_mode=settings.mock_mode)
         self._mock = MockDataGenerator() if settings.mock_mode else None
         self._tasks: list[asyncio.Task[None]] = []
@@ -317,6 +320,19 @@ class DataCollector:
         self._live_day_utc: str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         self._tracked_waiting: dict[str, dict[str, Any]] = {}
         self._sys_alert_cooldowns: dict[str, float] = {}
+        self._last_users_fetch: float = 0.0
+        self._last_static_fetch: float = 0.0
+        self._backoff_until: float = 0.0
+
+    def invalidate_static_cache(self) -> None:
+        """Force the next slow poll to refresh static/config 3CX endpoints immediately."""
+        self._last_static_fetch = 0.0
+
+    def clear_backoff(self) -> None:
+        """Reset any active 403/429 backoff (e.g. after updating 3CX credentials)."""
+        self._backoff_until = 0.0
+        self._last_users_fetch = 0.0
+        self._last_static_fetch = 0.0
 
     @property
     def data(self) -> RawPbxData:
@@ -354,11 +370,14 @@ class DataCollector:
 
     async def _fast_loop(self) -> None:
         while not self._stop_event.is_set():
+            is_active = self._is_active_fn() if self._is_active_fn is not None else True
+            interval = (
+                self._settings.fast_poll_interval_sec
+                if is_active
+                else max(self._settings.fast_poll_interval_sec, self._settings.idle_poll_interval_sec)
+            )
             try:
-                await asyncio.wait_for(
-                    self._stop_event.wait(),
-                    timeout=self._settings.fast_poll_interval_sec,
-                )
+                await asyncio.wait_for(self._stop_event.wait(), timeout=interval)
                 break
             except asyncio.TimeoutError:
                 await self.poll_fast_once()
@@ -374,9 +393,11 @@ class DataCollector:
             except asyncio.TimeoutError:
                 await self.poll_slow_once()
 
-    async def poll_fast_once(self) -> None:
-        """Fetch live calls, queues, and user presence (or generate mock tick)."""
+    async def poll_fast_once(self, force_users: bool = False) -> None:
+        """Fetch live calls, queues, and throttled user presence (or generate mock tick)."""
         t0 = time.monotonic()
+        if not self._settings.mock_mode and t0 < self._backoff_until:
+            return
         try:
             if self._settings.mock_mode and self._mock is not None:
                 active_calls, queues, users = self._mock.step_fast(
@@ -389,23 +410,45 @@ class DataCollector:
                 self._data.last_fast_poll = datetime.now(timezone.utc)
                 self._data.fast_poll_latency_ms = int((time.monotonic() - t0) * 1000)
             else:
-                active_res, queues_res, users_res = await asyncio.gather(
-                    self._token_manager.request_json("GET", "/xapi/v1/ActiveCalls"),
-                    self._token_manager.request_json(
-                        "GET",
-                        "/xapi/v1/Queues",
-                        params={"$expand": "Agents"},
-                    ),
-                    self._token_manager.request_json("GET", "/xapi/v1/Users"),
-                )
+                fetch_users = force_users or not self._data.users or (t0 - self._last_users_fetch) >= 15.0
+                if fetch_users:
+                    active_res, queues_res, users_res = await asyncio.gather(
+                        self._token_manager.request_json("GET", "/xapi/v1/ActiveCalls"),
+                        self._token_manager.request_json(
+                            "GET",
+                            "/xapi/v1/Queues",
+                            params={"$expand": "Agents"},
+                        ),
+                        self._token_manager.request_json("GET", "/xapi/v1/Users"),
+                    )
+                    self._data.users = _extract_odata_list(users_res)
+                    self._last_users_fetch = time.monotonic()
+                else:
+                    active_res, queues_res = await asyncio.gather(
+                        self._token_manager.request_json("GET", "/xapi/v1/ActiveCalls"),
+                        self._token_manager.request_json(
+                            "GET",
+                            "/xapi/v1/Queues",
+                            params={"$expand": "Agents"},
+                        ),
+                    )
                 self._data.active_calls = _extract_odata_list(active_res)
                 self._data.queues = _extract_odata_list(queues_res)
-                self._data.users = _extract_odata_list(users_res)
                 self._data.pbx_connected = True
                 self._data.last_fast_poll = datetime.now(timezone.utc)
                 self._data.fast_poll_latency_ms = int((time.monotonic() - t0) * 1000)
                 if not self._history_supported:
                     await self._track_live_call_transitions(self._data.active_calls)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (403, 429):
+                self._backoff_until = time.monotonic() + 60.0
+                logger.warning(
+                    "3CX returned HTTP %s — pausing polling for 60s to protect PBX",
+                    exc.response.status_code,
+                )
+            else:
+                logger.warning("3CX fast poll failed: %s", exc)
+            self._data.pbx_connected = False
         except (httpx.HTTPError, RuntimeError, Exception) as exc:
             logger.warning("3CX fast poll failed: %s", exc)
             self._data.pbx_connected = False
@@ -500,8 +543,11 @@ class DataCollector:
 
         self._tracked_waiting = current_waiting
 
-    async def poll_slow_once(self) -> None:
-        """Fetch daily stats plus 3CX SystemStatus, Trunks, Services, and EventLogs."""
+    async def poll_slow_once(self, force_static: bool = False) -> None:
+        """Fetch health stats (every ~90s) and static/config data (every ~10min unless forced)."""
+        now_mono = time.monotonic()
+        if not self._settings.mock_mode and not force_static and now_mono < self._backoff_until:
+            return
         try:
             if self._settings.mock_mode and self._mock is not None:
                 answered, abandoned, hourly_seed = self._mock.get_daily_stats()
@@ -542,6 +588,9 @@ class DataCollector:
                 self._data.backups = [
                     {"FileName": "3CXScheduledBackup.1.zip", "CreationTime": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"), "Size": 365_000_000},
                 ]
+                self._data.emergency_locations = [
+                    {"Id": 1, "Name": "Hauptsitz (Mock)", "Address": "Musterstraße 1, 10115 Berlin", "Location": "10.0.0.0/24"},
+                ]
                 self._data.last_slow_poll = datetime.now(timezone.utc)
                 return
 
@@ -552,11 +601,12 @@ class DataCollector:
                 .replace("+00:00", "Z")
             )
 
-            # System health endpoints (SystemStatus, Trunks, Services, EventLogs)
-            sys_res, trunks_res, services_res, events_res = await asyncio.gather(
+            # Health tier (every slow_poll_interval_sec, e.g. 90s): SystemStatus, Trunks, Services, SBCs, EventLogs
+            sys_res, trunks_res, services_res, sbcs_res, events_res = await asyncio.gather(
                 self._token_manager.request_json("GET", "/xapi/v1/SystemStatus", timeout=10.0),
                 self._token_manager.request_json("GET", "/xapi/v1/Trunks", timeout=10.0),
                 self._token_manager.request_json("GET", "/xapi/v1/Services", timeout=10.0),
+                self._token_manager.request_json("GET", "/xapi/v1/Sbcs", timeout=10.0),
                 self._token_manager.request_json(
                     "GET",
                     "/xapi/v1/EventLogs",
@@ -566,74 +616,87 @@ class DataCollector:
                 return_exceptions=True,
             )
 
+            for r in (sys_res, trunks_res, services_res, sbcs_res, events_res):
+                if isinstance(r, httpx.HTTPStatusError) and r.response.status_code in (403, 429):
+                    self._backoff_until = time.monotonic() + 60.0
+                    logger.warning("3CX slow poll hit HTTP %s — backing off 60s", r.response.status_code)
+                    return
+
             if isinstance(sys_res, dict):
                 self._data.system_status = sys_res
             if not isinstance(trunks_res, Exception):
                 self._data.trunks = _extract_odata_list(trunks_res)
             if not isinstance(services_res, Exception):
                 self._data.services = _extract_odata_list(services_res)
+            if not isinstance(sbcs_res, Exception):
+                self._data.sbcs = _extract_odata_list(sbcs_res)
             if not isinstance(events_res, Exception):
                 self._data.event_logs = _extract_odata_list(events_res)
 
-            # Devices, Security, AuditLog & Routing endpoints
-            (
-                sbcs_res,
-                devices_res,
-                blocklist_res,
-                blacknums_res,
-                audit_res,
-                rg_res,
-                groups_res,
-                inbound_res,
-                holidays_res,
-                backups_res,
-            ) = await asyncio.gather(
-                self._token_manager.request_json("GET", "/xapi/v1/Sbcs", timeout=10.0),
-                self._token_manager.request_json("GET", "/xapi/v1/SipDevices", timeout=12.0),
-                self._token_manager.request_json(
-                    "GET",
-                    "/xapi/v1/Blocklist",
-                    params={"$orderby": "Id desc", "$top": 50, "$count": "true"},
-                    timeout=12.0,
-                ),
-                self._token_manager.request_json("GET", "/xapi/v1/BlackListNumbers", timeout=10.0),
-                self._token_manager.request_json(
-                    "GET",
-                    "/xapi/v1/ReportAuditLog/Pbx.GetAuditLogData()",
-                    params={"$top": 50},
-                    timeout=12.0,
-                ),
-                self._token_manager.request_json("GET", "/xapi/v1/RingGroups", timeout=10.0),
-                self._token_manager.request_json("GET", "/xapi/v1/Groups", timeout=10.0),
-                self._token_manager.request_json("GET", "/xapi/v1/InboundRules", timeout=12.0),
-                self._token_manager.request_json("GET", "/xapi/v1/Holidays", timeout=10.0),
-                self._token_manager.request_json("GET", "/xapi/v1/Backups", timeout=10.0),
-                return_exceptions=True,
+            # Static/Config tier (every static_poll_interval_sec, e.g. 600s = 10min, or when invalidated)
+            static_due = force_static or self._last_static_fetch == 0.0 or (
+                (time.monotonic() - self._last_static_fetch) >= max(60, self._settings.static_poll_interval_sec)
             )
-
-            if not isinstance(sbcs_res, Exception):
-                self._data.sbcs = _extract_odata_list(sbcs_res)
-            if not isinstance(devices_res, Exception):
-                self._data.sip_devices = _extract_odata_list(devices_res)
-            if isinstance(blocklist_res, dict):
-                self._data.blocklist_recent = _extract_odata_list(blocklist_res)
-                self._data.blocklist_total = int(
-                    blocklist_res.get("@odata.count") or len(self._data.blocklist_recent)
+            if static_due:
+                (
+                    devices_res,
+                    blocklist_res,
+                    blacknums_res,
+                    audit_res,
+                    rg_res,
+                    groups_res,
+                    inbound_res,
+                    holidays_res,
+                    backups_res,
+                    emergency_res,
+                ) = await asyncio.gather(
+                    self._token_manager.request_json("GET", "/xapi/v1/SipDevices", timeout=12.0),
+                    self._token_manager.request_json(
+                        "GET",
+                        "/xapi/v1/Blocklist",
+                        params={"$orderby": "Id desc", "$top": 50, "$count": "true"},
+                        timeout=12.0,
+                    ),
+                    self._token_manager.request_json("GET", "/xapi/v1/BlackListNumbers", timeout=10.0),
+                    self._token_manager.request_json(
+                        "GET",
+                        "/xapi/v1/ReportAuditLog/Pbx.GetAuditLogData()",
+                        params={"$top": 50},
+                        timeout=12.0,
+                    ),
+                    self._token_manager.request_json("GET", "/xapi/v1/RingGroups", timeout=10.0),
+                    self._token_manager.request_json("GET", "/xapi/v1/Groups", timeout=10.0),
+                    self._token_manager.request_json("GET", "/xapi/v1/InboundRules", timeout=12.0),
+                    self._token_manager.request_json("GET", "/xapi/v1/Holidays", timeout=10.0),
+                    self._token_manager.request_json("GET", "/xapi/v1/Backups", timeout=10.0),
+                    self._token_manager.request_json("GET", "/xapi/v1/EmergencyGeoLocations", timeout=10.0),
+                    return_exceptions=True,
                 )
-            if not isinstance(blacknums_res, Exception):
-                self._data.blacklist_numbers = _extract_odata_list(blacknums_res)
-            if not isinstance(audit_res, Exception):
-                self._data.pbx_audit_log = _extract_odata_list(audit_res)
-            if not isinstance(rg_res, Exception):
-                self._data.ring_groups = _extract_odata_list(rg_res)
-            if not isinstance(groups_res, Exception):
-                self._data.groups = _extract_odata_list(groups_res)
-            if not isinstance(inbound_res, Exception):
-                self._data.inbound_rules = _extract_odata_list(inbound_res)
-            if not isinstance(holidays_res, Exception):
-                self._data.holidays = _extract_odata_list(holidays_res)
-            if not isinstance(backups_res, Exception):
-                self._data.backups = _extract_odata_list(backups_res)
+
+                if not isinstance(devices_res, Exception):
+                    self._data.sip_devices = _extract_odata_list(devices_res)
+                if isinstance(blocklist_res, dict):
+                    self._data.blocklist_recent = _extract_odata_list(blocklist_res)
+                    self._data.blocklist_total = int(
+                        blocklist_res.get("@odata.count") or len(self._data.blocklist_recent)
+                    )
+                if not isinstance(blacknums_res, Exception):
+                    self._data.blacklist_numbers = _extract_odata_list(blacknums_res)
+                if not isinstance(audit_res, Exception):
+                    self._data.pbx_audit_log = _extract_odata_list(audit_res)
+                if not isinstance(rg_res, Exception):
+                    self._data.ring_groups = _extract_odata_list(rg_res)
+                if not isinstance(groups_res, Exception):
+                    self._data.groups = _extract_odata_list(groups_res)
+                if not isinstance(inbound_res, Exception):
+                    self._data.inbound_rules = _extract_odata_list(inbound_res)
+                if not isinstance(holidays_res, Exception):
+                    self._data.holidays = _extract_odata_list(holidays_res)
+                if not isinstance(backups_res, Exception):
+                    self._data.backups = _extract_odata_list(backups_res)
+                if not isinstance(emergency_res, Exception):
+                    self._data.emergency_locations = _extract_odata_list(emergency_res)
+                self._last_static_fetch = time.monotonic()
 
             await self._check_system_health_alerts()
 

@@ -25,6 +25,8 @@
   const fWebhookCooldown = document.getElementById("f-webhook-cooldown");
   const fRegenToken = document.getElementById("f-regen-token");
 
+  let currentAuth = { user: null, tenant: { id: 1, slug: "default", name: "Standard-Mandant" }, tenants: [] };
+
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -38,14 +40,23 @@
       document.getElementById("tab-devices").classList.toggle("hidden", target !== "devices");
       document.getElementById("tab-reports").classList.toggle("hidden", target !== "reports");
       document.getElementById("tab-routing").classList.toggle("hidden", target !== "routing");
+      document.getElementById("tab-contacts").classList.toggle("hidden", target !== "contacts");
       document.getElementById("tab-boards").classList.toggle("hidden", target !== "boards");
       document.getElementById("tab-settings").classList.toggle("hidden", target !== "settings");
+      const elTabTenants = document.getElementById("tab-tenants");
+      if (elTabTenants) elTabTenants.classList.toggle("hidden", target !== "tenants");
       if (target === "devices") loadDevicesSecurity();
-      if (target === "settings") loadAppSettings();
+      if (target === "contacts") loadContacts(0);
+      if (target === "settings") {
+        loadAppSettings();
+        loadUsers();
+      }
+      if (target === "tenants") loadTenants();
       if (target === "routing") {
         loadHolidayConfig();
         loadRoutingSites();
         loadControlAgents();
+        loadAbsenceUsers();
       }
       if (target === "reports") {
         loadReports();
@@ -56,11 +67,186 @@
     });
   });
 
-  function showToast(msg) {
+  function showToast(msg, isError = false) {
     elToast.textContent = msg;
+    elToast.classList.toggle("toast-error", Boolean(isError));
     elToast.classList.remove("hidden");
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => elToast.classList.add("hidden"), 2800);
+    showToast._timer = setTimeout(() => elToast.classList.add("hidden"), isError ? 3800 : 2800);
+  }
+
+  // ------------------------------------------------------------------
+  // In-App Liquid Glass Dialogs (replaces browser alert/confirm/prompt)
+  // ------------------------------------------------------------------
+  const elDlgBackdrop = document.getElementById("app-dialog-backdrop");
+  const elDlgTitle = document.getElementById("app-dialog-title");
+  const elDlgBadge = document.getElementById("app-dialog-badge");
+  const elDlgBody = document.getElementById("app-dialog-body");
+  const elDlgCopyWrap = document.getElementById("app-dialog-copy-wrap");
+  const elDlgCopyInput = document.getElementById("app-dialog-copy-input");
+  const elDlgCopyBtn = document.getElementById("app-dialog-copy-btn");
+  const elDlgCancel = document.getElementById("app-dialog-cancel");
+  const elDlgOk = document.getElementById("app-dialog-ok");
+
+  function openAppDialog({
+    title = "Bestätigung",
+    message = "",
+    badge = "",
+    confirmText = "Bestätigen",
+    cancelText = "Abbrechen",
+    showCancel = true,
+    danger = false,
+    copyValue = null,
+  }) {
+    return new Promise((resolve) => {
+      elDlgTitle.textContent = title;
+      elDlgBody.textContent = message;
+      elDlgBody.classList.toggle("hidden", !message);
+
+      if (badge) {
+        elDlgBadge.textContent = badge;
+        elDlgBadge.classList.remove("hidden");
+      } else {
+        elDlgBadge.classList.add("hidden");
+      }
+
+      const hasCopy = copyValue !== null && copyValue !== undefined;
+      elDlgCopyWrap.classList.toggle("hidden", !hasCopy);
+      if (hasCopy) {
+        elDlgCopyInput.value = String(copyValue);
+      }
+
+      elDlgCancel.textContent = cancelText;
+      elDlgCancel.classList.toggle("hidden", !showCancel);
+      elDlgOk.textContent = confirmText;
+      elDlgOk.className = danger ? "btn btn-danger" : "btn btn-primary";
+
+      elDlgBackdrop.classList.remove("hidden");
+
+      const cleanup = (result) => {
+        elDlgBackdrop.classList.add("hidden");
+        elDlgOk.removeEventListener("click", onOk);
+        elDlgCancel.removeEventListener("click", onCancel);
+        elDlgBackdrop.removeEventListener("click", onBackdrop);
+        elDlgCopyBtn.removeEventListener("click", onCopy);
+        document.removeEventListener("keydown", onKey);
+        resolve(result);
+      };
+
+      const onOk = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+      const onBackdrop = (ev) => {
+        if (ev.target === elDlgBackdrop) cleanup(showCancel ? false : true);
+      };
+      const onCopy = async () => {
+        try {
+          await navigator.clipboard.writeText(elDlgCopyInput.value);
+          showToast("In Zwischenablage kopiert.");
+        } catch (_) {
+          elDlgCopyInput.focus();
+          elDlgCopyInput.select();
+          document.execCommand("copy");
+          showToast("Text markiert — mit Strg+C kopieren.");
+        }
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          cleanup(showCancel ? false : true);
+        } else if (ev.key === "Enter" && document.activeElement !== elDlgCancel) {
+          ev.preventDefault();
+          cleanup(true);
+        }
+      };
+
+      elDlgOk.addEventListener("click", onOk);
+      elDlgCancel.addEventListener("click", onCancel);
+      elDlgBackdrop.addEventListener("click", onBackdrop);
+      elDlgCopyBtn.addEventListener("click", onCopy);
+      document.addEventListener("keydown", onKey);
+
+      requestAnimationFrame(() => {
+        if (hasCopy) {
+          elDlgCopyInput.focus();
+          elDlgCopyInput.select();
+        } else if (danger && showCancel) {
+          elDlgCancel.focus();
+        } else {
+          elDlgOk.focus();
+        }
+      });
+    });
+  }
+
+  function uiConfirm(message, opts = {}) {
+    return openAppDialog({
+      title: opts.title || "Bitte bestätigen",
+      message,
+      badge: opts.badge || "",
+      confirmText: opts.confirmText || (opts.danger ? "Löschen" : "Bestätigen"),
+      cancelText: opts.cancelText || "Abbrechen",
+      showCancel: true,
+      danger: Boolean(opts.danger),
+    });
+  }
+
+  function uiAlert(message, opts = {}) {
+    return openAppDialog({
+      title: opts.title || "Hinweis",
+      message,
+      badge: opts.badge || "Info",
+      confirmText: opts.buttonText || "OK",
+      showCancel: false,
+      danger: false,
+    });
+  }
+
+  function uiCopyDialog(value, opts = {}) {
+    return openAppDialog({
+      title: opts.title || "Kopieren",
+      message: opts.message || "Bitte den folgenden Wert kopieren:",
+      confirmText: "Schließen",
+      showCancel: false,
+      copyValue: value,
+    });
+  }
+
+  // Custom in-app form validation (replaces native browser validation tooltips)
+  function validateForm(form) {
+    form.querySelectorAll(".field-invalid").forEach((el) => el.classList.remove("field-invalid"));
+    for (const el of Array.from(form.elements)) {
+      if (!el || el.disabled || typeof el.checkValidity !== "function") continue;
+      if (el.checkValidity()) continue;
+
+      const labelEl = el.id ? form.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
+      const fieldName = (labelEl ? labelEl.textContent : el.placeholder || el.name || "Feld")
+        .replace(/[:*]/g, "")
+        .trim();
+
+      let msg = `Bitte „${fieldName}“ korrekt ausfüllen.`;
+      if (el.validity.valueMissing) {
+        msg = `Bitte „${fieldName}“ ausfüllen.`;
+      } else if (el.validity.tooShort) {
+        msg = `„${fieldName}“ muss mindestens ${el.minLength} Zeichen lang sein.`;
+      } else if (el.validity.typeMismatch && el.type === "url") {
+        msg = `Bitte eine gültige URL (z. B. https://...) bei „${fieldName}“ eingeben.`;
+      } else if (el.validity.typeMismatch && el.type === "email") {
+        msg = `Bitte eine gültige E-Mail-Adresse bei „${fieldName}“ eingeben.`;
+      } else if (el.validity.patternMismatch) {
+        msg = `Ungültiges Format bei „${fieldName}“ (nur Kleinbuchstaben, Ziffern und Bindestrich).`;
+      } else if (el.validity.rangeUnderflow) {
+        msg = `„${fieldName}“ muss mindestens ${el.min} sein.`;
+      } else if (el.validity.rangeOverflow) {
+        msg = `„${fieldName}“ darf höchstens ${el.max} sein.`;
+      }
+
+      el.classList.add("field-invalid");
+      el.focus();
+      el.addEventListener("input", () => el.classList.remove("field-invalid"), { once: true });
+      showToast(msg, true);
+      return false;
+    }
+    return true;
   }
 
   function escapeHtml(str) {
@@ -73,14 +259,24 @@
   }
 
   function buildKioskUrl(board) {
-    return `${window.location.origin}/board/${encodeURIComponent(board.slug)}?key=${encodeURIComponent(board.read_only_token)}`;
+    const tSlug = currentAuth.tenant && currentAuth.tenant.slug ? currentAuth.tenant.slug : "default";
+    const prefix = tSlug !== "default" ? `/t/${encodeURIComponent(tSlug)}` : "";
+    return `${window.location.origin}${prefix}/board/${encodeURIComponent(board.slug)}?key=${encodeURIComponent(board.read_only_token)}`;
   }
 
   async function apiJson(url, options = {}) {
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "SwitchBoard",
+        ...(options.headers || {}),
+      },
     });
+    if (res.status === 401) {
+      window.location.href = "/login";
+      throw new Error("Sitzung abgelaufen — bitte neu anmelden.");
+    }
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
       try {
@@ -425,7 +621,10 @@
         await navigator.clipboard.writeText(url);
         showToast("Kiosk-URL in Zwischenablage kopiert.");
       } catch (_) {
-        window.prompt("Kiosk-URL kopieren:", url);
+        await uiCopyDialog(url, {
+          title: "Kiosk-URL kopieren",
+          message: "Die Zwischenablage ist in diesem Browser-Kontext gesperrt. Kopiere die URL direkt hier:",
+        });
       }
     } else if (action === "edit") {
       fillFormForEdit(board);
@@ -434,10 +633,15 @@
         const res = await apiJson(`/api/admin/boards/${encodeURIComponent(slug)}/test-webhook`, { method: "POST" });
         showToast(`Webhook-Test gesendet (HTTP ${res.status_code}).`);
       } catch (err) {
-        showToast(`Webhook-Fehler: ${err.message}`);
+        showToast(`Webhook-Fehler: ${err.message}`, true);
       }
     } else if (action === "delete") {
-      if (!confirm(`Board "${board.name}" (${board.slug}) wirklich löschen?`)) return;
+      const ok = await uiConfirm(`Board „${board.name}“ (${board.slug}) wirklich löschen?`, {
+        title: "Wallboard löschen",
+        confirmText: "Löschen",
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await apiJson(`/api/admin/boards/${encodeURIComponent(slug)}`, { method: "DELETE" });
         if (elEditingSlug.value === slug) resetForm();
@@ -458,6 +662,7 @@
 
   elForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (!validateForm(elForm)) return;
     elFeedback.textContent = "";
     elFeedback.className = "feedback";
 
@@ -687,7 +892,10 @@
     const reasonEl = document.getElementById("audit-reason");
     const reason = reasonEl.value.trim();
     if (reason.length < 10) {
-      showToast("Bitte eine Begründung mit mindestens 10 Zeichen eingeben.");
+      reasonEl.classList.add("field-invalid");
+      reasonEl.focus();
+      reasonEl.addEventListener("input", () => reasonEl.classList.remove("field-invalid"), { once: true });
+      showToast("Bitte eine Begründung mit mindestens 10 Zeichen eingeben.", true);
       return;
     }
     try {
@@ -798,6 +1006,7 @@
 
   document.getElementById("schedule-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (!validateForm(ev.currentTarget)) return;
     try {
       await apiJson("/api/admin/reports/schedules", {
         method: "POST",
@@ -874,6 +1083,24 @@
           </tr>`
           )
           .join("");
+      }
+
+      const staff = data.queue_staffing || [];
+      const elStaff = document.getElementById("ext-staffing-tbody");
+      if (elStaff) {
+        elStaff.innerHTML = staff.length
+          ? staff
+              .map(
+                (st) => `
+            <tr>
+              <td><strong>Queue ${escapeHtml(st.queue)}</strong></td>
+              <td class="num">${st.sessions}</td>
+              <td class="num">${st.unique_agents}</td>
+              <td class="num">${st.total_hours} h</td>
+            </tr>`
+              )
+              .join("")
+          : '<tr><td colspan="4" class="muted">Keine Besetzungsdaten im gewählten Zeitraum.</td></tr>';
       }
     } catch (_) {}
   }
@@ -1026,7 +1253,12 @@
     if (!btn) return;
     const id = btn.dataset.unblockId;
     const ip = btn.dataset.unblockIp;
-    if (!confirm(`IP "${ip}" wirklich aus der 3CX-Blocklist entsperren?`)) return;
+    const ok = await uiConfirm(`IP „${ip}“ wirklich aus der 3CX-Blocklist entsperren?`, {
+      title: "IP entsperren",
+      confirmText: "Entsperren",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiJson(`/api/admin/security/blocklist/${encodeURIComponent(id)}?ip=${encodeURIComponent(ip)}`, {
         method: "DELETE",
@@ -1110,6 +1342,7 @@
 
   document.getElementById("blacklist-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (!validateForm(ev.currentTarget)) return;
     const callerId = document.getElementById("bl-num-input").value.trim();
     const desc = document.getElementById("bl-desc-input").value.trim();
     if (!callerId) return;
@@ -1130,7 +1363,12 @@
     const btn = ev.target.closest("button[data-del-blacknum]");
     if (!btn) return;
     const numId = btn.dataset.delBlacknum;
-    if (!confirm(`Rufnummernsperre "${numId}" wirklich entfernen?`)) return;
+    const ok = await uiConfirm(`Rufnummernsperre „${numId}“ wirklich entfernen?`, {
+      title: "Sperre entfernen",
+      confirmText: "Entfernen",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiJson(`/api/admin/security/blacklist-numbers/${encodeURIComponent(numId)}`, {
         method: "DELETE",
@@ -1253,6 +1491,38 @@
       cachedInboundRules = data.inbound_rules || [];
       renderInboundTable(document.getElementById("routing-search").value);
       renderHolidayGroupChips(groups);
+
+      // EmergencyGeoLocations compliance check
+      const emLocs = data.emergency_locations || [];
+      const sbcCnt = data.sbc_count || 0;
+      const emPill = document.getElementById("emergency-status-pill");
+      if (emPill) {
+        if (!emLocs.length) {
+          emPill.textContent = `Warnung: 0 Notruf-Standorte hinterlegt (${sbcCnt} SBCs aktiv)`;
+          emPill.className = "pill crit";
+        } else if (sbcCnt > 0 && emLocs.length < sbcCnt) {
+          emPill.textContent = `${emLocs.length} Notruf-Standorte (${sbcCnt} SBCs — bitte prüfen)`;
+          emPill.className = "pill warn";
+        } else {
+          emPill.textContent = `${emLocs.length} Notruf-Standorte hinterlegt`;
+          emPill.className = "pill ok";
+        }
+      }
+      const emTbody = document.getElementById("emergency-tbody");
+      if (emTbody) {
+        emTbody.innerHTML = emLocs.length
+          ? emLocs
+              .map(
+                (e) => `
+            <tr>
+              <td><strong>${escapeHtml(e.name)}</strong></td>
+              <td>${escapeHtml(e.address)}</td>
+              <td class="muted">${escapeHtml(e.location)}</td>
+            </tr>`
+              )
+              .join("")
+          : '<tr><td colspan="3" class="muted">Keine Notruf-Standorte in der 3CX hinterlegt (Admin → System → Notrufnummern / Standorte).</td></tr>';
+      }
     } catch (err) {
       showToast(`Routing-Fehler: ${err.message}`);
     }
@@ -1285,7 +1555,11 @@
     const sel = document.querySelector(`select[data-group-mode="${CSS.escape(groupNumber)}"]`);
     if (!sel) return;
     const mode = sel.value;
-    if (!confirm(`Geschäftszeiten-Modus für "${groupName}" (${groupNumber}) wirklich auf "${mode}" setzen?`)) return;
+    const ok = await uiConfirm(`Geschäftszeiten-Modus für „${groupName}“ (${groupNumber}) wirklich auf „${mode}“ setzen?`, {
+      title: "Geschäftszeiten ändern",
+      confirmText: "Modus setzen",
+    });
+    if (!ok) return;
     try {
       await apiJson("/api/admin/team-control/group-hours", {
         method: "POST",
@@ -1304,7 +1578,12 @@
     if (!btn) return;
     const id = btn.dataset.delHol;
     const name = btn.dataset.delHolName;
-    if (!confirm(`Feiertag "${name}" (ID ${id}) wirklich aus der 3CX löschen?`)) return;
+    const ok = await uiConfirm(`Feiertag „${name}“ (ID ${id}) wirklich aus der 3CX löschen?`, {
+      title: "Feiertag löschen",
+      confirmText: "Löschen",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiJson(`/api/admin/holidays/${encodeURIComponent(id)}`, { method: "DELETE" });
       showToast(`Feiertag "${name}" gelöscht.`);
@@ -1381,7 +1660,12 @@
     const name = btn.dataset.agentName;
     const targetLogin = btn.dataset.targetLogin === "true";
     const actionWord = targetLogin ? "in die Queues EINBUCHEN" : "aus den Queues AUSBUCHEN";
-    if (!confirm(`Agent "${name}" (#${ext}) wirklich ${actionWord}?`)) return;
+    const ok = await uiConfirm(`Agent „${name}“ (#${ext}) wirklich ${actionWord}?`, {
+      title: targetLogin ? "Agent einbuchen" : "Agent ausbuchen",
+      confirmText: targetLogin ? "Einbuchen" : "Ausbuchen",
+      danger: !targetLogin,
+    });
+    if (!ok) return;
     try {
       await apiJson("/api/admin/team-control/agent-status", {
         method: "POST",
@@ -1557,7 +1841,14 @@
     const state = document.getElementById("hol-state").value;
     const holidayPrompt = document.getElementById("hol-prompt").value.trim();
 
-    if (!confirm(`${selected.length} Feiertag(e) (${country}${state ? "-" + state : ""} ${year}) für ${groups.length} 3CX-Abteilung(en) wirklich anlegen?`)) {
+    const ok = await uiConfirm(
+      `${selected.length} Feiertag(e) (${country}${state ? "-" + state : ""} ${year}) für ${groups.length} 3CX-Abteilung(en) wirklich anlegen?`,
+      {
+        title: "Feiertage in 3CX anlegen",
+        confirmText: "Jetzt anlegen",
+      }
+    );
+    if (!ok) {
       return;
     }
 
@@ -1591,6 +1882,329 @@
   });
 
   setDatePreset("7d");
+
+  // ------------------------------------------------------------------
+  // Vacation & Absence Planner (All 3CX Users Presence Control)
+  // ------------------------------------------------------------------
+  let cachedAbsenceUsers = [];
+  const USER_PROFILES = [
+    { val: "Available", label: "Verfügbar (Available)" },
+    { val: "Away", label: "Abwesend (Away)" },
+    { val: "Out of office", label: "Urlaub / Krank (Out of office)" },
+    { val: "Custom 1", label: "Benutzerdefiniert 1 (Custom 1)" },
+    { val: "Custom 2", label: "Benutzerdefiniert 2 (Custom 2)" },
+  ];
+
+  function renderAbsenceUsers(filterText = "") {
+    const q = filterText.trim().toLowerCase();
+    const list = q
+      ? cachedAbsenceUsers.filter((u) => `${u.name} ${u.extension} ${u.profile}`.toLowerCase().includes(q))
+      : cachedAbsenceUsers;
+    const tbody = document.getElementById("absence-users-tbody");
+    if (!tbody) return;
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">Keine passenden Mitarbeiter gefunden.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list
+      .slice(0, 80)
+      .map((u) => {
+        const opts = USER_PROFILES.map(
+          (p) => `<option value="${p.val}" ${u.profile === p.val ? "selected" : ""}>${p.label}</option>`
+        ).join("");
+        const badgeCls = u.profile === "Available" ? "ok" : u.profile === "Out of office" ? "crit" : "warn";
+        return `
+        <tr>
+          <td><span class="status-badge ${badgeCls}">${escapeHtml(u.profile)}</span></td>
+          <td><strong>${escapeHtml(u.name)}</strong></td>
+          <td>#${escapeHtml(u.extension)}</td>
+          <td>
+            <select data-user-prof="${escapeHtml(u.extension)}" style="background:var(--field-bg);border:1px solid var(--separator-strong);border-radius:8px;padding:0.28rem 0.5rem;color:var(--text);">
+              ${opts}
+            </select>
+          </td>
+          <td>
+            <button class="btn" data-save-prof="${escapeHtml(u.extension)}" data-user-name="${escapeHtml(u.name)}">Setzen</button>
+          </td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  async function loadAbsenceUsers() {
+    try {
+      cachedAbsenceUsers = await apiJson("/api/admin/team-control/users");
+      renderAbsenceUsers(document.getElementById("absence-user-search").value);
+    } catch (_) {}
+  }
+
+  document.getElementById("absence-user-search").addEventListener("input", (ev) => {
+    renderAbsenceUsers(ev.target.value);
+  });
+
+  document.getElementById("absence-users-tbody").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-save-prof]");
+    if (!btn) return;
+    const ext = btn.dataset.saveProf;
+    const name = btn.dataset.userName;
+    const sel = document.querySelector(`select[data-user-prof="${CSS.escape(ext)}"]`);
+    if (!sel) return;
+    const profile = sel.value;
+    const ok = await uiConfirm(`Präsenzprofil von „${name}“ (#${ext}) auf „${profile}“ ändern?`, {
+      title: "Präsenzprofil ändern",
+      confirmText: "Profil setzen",
+    });
+    if (!ok) return;
+    try {
+      await apiJson("/api/admin/team-control/user-profile", {
+        method: "POST",
+        body: JSON.stringify({ extension: ext, profile }),
+      });
+      showToast(`Profil für ${name} auf ${profile} gesetzt (protokolliert).`);
+      await loadAbsenceUsers();
+    } catch (err) {
+      showToast(`Fehler: ${err.message}`);
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Tab 3C: Company Phonebook Editor (3CX Contacts CRUD & CSV Import/Export)
+  // ------------------------------------------------------------------
+  let contactsSkip = 0;
+  let contactsTotal = 0;
+  let contactsLetter = "";
+  let cachedContacts = [];
+  const CONTACTS_TOP = 50;
+
+  function renderContactsAzBar() {
+    const bar = document.getElementById("contacts-az-bar");
+    if (!bar) return;
+    const letters = [""].concat("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""));
+    bar.innerHTML = letters
+      .map((l) => {
+        const active = l === contactsLetter ? "btn-primary" : "";
+        return `<button type="button" class="btn ${active}" data-az="${l}" style="min-height:26px;padding:0.15rem 0.48rem;font-size:0.75rem;">${l || "Alle"}</button>`;
+      })
+      .join("");
+  }
+
+  document.getElementById("contacts-az-bar").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-az]");
+    if (!btn) return;
+    contactsLetter = btn.dataset.az;
+    renderContactsAzBar();
+    loadContacts(0);
+  });
+
+  document.getElementById("contacts-sort").addEventListener("change", () => loadContacts(0));
+
+  document.getElementById("btn-contacts-export").addEventListener("click", () => {
+    const q = document.getElementById("contacts-search-input").value.trim();
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (contactsLetter) params.set("letter", contactsLetter);
+    window.location.href = `/api/admin/contacts/export.csv?${params.toString()}`;
+  });
+
+  const elContactsSyncBtn = document.getElementById("btn-contacts-sync");
+  if (elContactsSyncBtn) {
+    elContactsSyncBtn.addEventListener("click", async () => {
+      elContactsSyncBtn.disabled = true;
+      elContactsSyncBtn.textContent = "Synchronisiere…";
+      try {
+        const res = await apiJson("/api/admin/contacts/sync", { method: "POST" });
+        showToast(`Telefonbuch synchronisiert (${(res.synced || 0).toLocaleString("de-DE")} Kontakte im lokalen Cache).`);
+        await loadContacts(0);
+      } catch (err) {
+        showToast(`Sync fehlgeschlagen: ${err.message}`, true);
+      } finally {
+        elContactsSyncBtn.disabled = false;
+        elContactsSyncBtn.textContent = window.sbI18n ? window.sbI18n.t("Jetzt mit 3CX syncen") : "Jetzt mit 3CX syncen";
+      }
+    });
+  }
+
+  renderContactsAzBar();
+
+  async function loadContacts(skip = 0) {
+    contactsSkip = Math.max(0, skip);
+    const q = document.getElementById("contacts-search-input").value.trim();
+    const sort = document.getElementById("contacts-sort").value || "lastname";
+    const params = new URLSearchParams({ skip: String(contactsSkip), top: String(CONTACTS_TOP), sort });
+    if (q) params.set("q", q);
+    if (contactsLetter) params.set("letter", contactsLetter);
+    try {
+      const data = await apiJson(`/api/admin/contacts?${params.toString()}`);
+      contactsTotal = data.total || 0;
+      cachedContacts = data.items || [];
+      const syncTs = data.last_synced_at
+        ? new Date(data.last_synced_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+        : "—";
+      const intv = data.sync_interval_min > 0 ? `${data.sync_interval_min} Min.` : "manuell";
+      document.getElementById("contacts-meta").textContent =
+        `${contactsTotal.toLocaleString("de-DE")} Kontakte · Cache (${syncTs} · Sync: ${intv})`;
+      const end = Math.min(contactsTotal, contactsSkip + cachedContacts.length);
+      document.getElementById("contacts-page-info").textContent =
+        contactsTotal ? `Zeige ${contactsSkip + 1}–${end} von ${contactsTotal.toLocaleString("de-DE")}` : "0 Einträge";
+
+      const tbody = document.getElementById("contacts-tbody");
+      tbody.innerHTML = cachedContacts.length
+        ? cachedContacts
+            .map(
+              (c) => `
+          <tr>
+            <td><strong>${escapeHtml(`${c.first_name} ${c.last_name}`.trim() || "—")}</strong></td>
+            <td>${escapeHtml(c.company_name || "—")}${c.tag ? ` <span class="pill" style="padding:0.1rem 0.45rem;font-size:0.7rem;">${escapeHtml(c.tag)}</span>` : ""}</td>
+            <td style="font-family:var(--font-mono);font-size:0.8rem;">${escapeHtml(c.phone_number || "—")}</td>
+            <td style="font-family:var(--font-mono);font-size:0.8rem;">${escapeHtml(c.business || "—")}</td>
+            <td class="muted">${escapeHtml(c.email || "—")}</td>
+            <td style="white-space:nowrap;">
+              <button class="btn" data-edit-contact="${c.id}">Bearbeiten</button>
+              <button class="btn btn-danger" data-del-contact="${c.id}">Löschen</button>
+            </td>
+          </tr>`
+            )
+            .join("")
+        : '<tr><td colspan="6" class="muted">Keine passenden Kontakte gefunden.</td></tr>';
+    } catch (err) {
+      showToast(`Telefonbuch Fehler: ${err.message}`);
+    }
+  }
+
+  function resetContactForm() {
+    document.getElementById("c-edit-id").value = "";
+    document.getElementById("contact-editor-title").textContent = "Neuen Kontakt anlegen";
+    document.getElementById("contact-form").reset();
+  }
+
+  document.getElementById("contacts-search-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    loadContacts(0);
+  });
+
+  document.getElementById("btn-contacts-prev").addEventListener("click", () => {
+    if (contactsSkip > 0) loadContacts(contactsSkip - CONTACTS_TOP);
+  });
+
+  document.getElementById("btn-contacts-next").addEventListener("click", () => {
+    if (contactsSkip + CONTACTS_TOP < contactsTotal) loadContacts(contactsSkip + CONTACTS_TOP);
+  });
+
+  document.getElementById("btn-contact-new").addEventListener("click", () => {
+    resetContactForm();
+    document.getElementById("contact-editor-card").scrollIntoView({ behavior: "smooth" });
+    document.getElementById("c-first").focus();
+  });
+
+  document.getElementById("btn-contact-reset").addEventListener("click", resetContactForm);
+
+  document.getElementById("contacts-tbody").addEventListener("click", async (ev) => {
+    const editBtn = ev.target.closest("button[data-edit-contact]");
+    const delBtn = ev.target.closest("button[data-del-contact]");
+    if (editBtn) {
+      const id = Number(editBtn.dataset.editContact);
+      const c = cachedContacts.find((x) => Number(x.id) === id);
+      if (!c) return;
+      document.getElementById("c-edit-id").value = String(id);
+      document.getElementById("contact-editor-title").textContent = `Kontakt #${id} bearbeiten`;
+      document.getElementById("c-first").value = c.first_name || "";
+      document.getElementById("c-last").value = c.last_name || "";
+      document.getElementById("c-company").value = c.company_name || "";
+      document.getElementById("c-dept").value = c.department || "";
+      document.getElementById("c-business").value = c.business || "";
+      document.getElementById("c-business2").value = c.business2 || "";
+      document.getElementById("c-mobile").value = c.phone_number || "";
+      document.getElementById("c-mobile2").value = c.mobile2 || "";
+      document.getElementById("c-home").value = c.home || "";
+      document.getElementById("c-fax").value = c.business_fax || "";
+      document.getElementById("c-email").value = c.email || "";
+      document.getElementById("c-tag").value = c.tag || "";
+      document.getElementById("contact-editor-card").scrollIntoView({ behavior: "smooth" });
+    } else if (delBtn) {
+      const id = Number(delBtn.dataset.delContact);
+      const ok = await uiConfirm(`Kontakt #${id} wirklich aus dem 3CX-Telefonbuch löschen?`, {
+        title: "Kontakt löschen",
+        confirmText: "Löschen",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await apiJson(`/api/admin/contacts/${id}`, { method: "DELETE" });
+        showToast(`Kontakt #${id} gelöscht.`);
+        await loadContacts(contactsSkip);
+      } catch (err) {
+        showToast(`Löschen fehlgeschlagen: ${err.message}`);
+      }
+    }
+  });
+
+  document.getElementById("contact-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const editId = document.getElementById("c-edit-id").value;
+    const payload = {
+      first_name: document.getElementById("c-first").value.trim(),
+      last_name: document.getElementById("c-last").value.trim(),
+      company_name: document.getElementById("c-company").value.trim(),
+      department: document.getElementById("c-dept").value.trim(),
+      business: document.getElementById("c-business").value.trim(),
+      business2: document.getElementById("c-business2").value.trim(),
+      phone_number: document.getElementById("c-mobile").value.trim(),
+      mobile2: document.getElementById("c-mobile2").value.trim(),
+      home: document.getElementById("c-home").value.trim(),
+      business_fax: document.getElementById("c-fax").value.trim(),
+      email: document.getElementById("c-email").value.trim(),
+      tag: document.getElementById("c-tag").value.trim(),
+    };
+    try {
+      if (editId) {
+        await apiJson(`/api/admin/contacts/${encodeURIComponent(editId)}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        showToast(`Kontakt #${editId} aktualisiert.`);
+      } else {
+        await apiJson("/api/admin/contacts", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        showToast("Neuer Kontakt in 3CX angelegt.");
+      }
+      resetContactForm();
+      await loadContacts(0);
+    } catch (err) {
+      showToast(`Speichern fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  document.getElementById("contacts-csv-file").addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    document.getElementById("contacts-csv-text").value = await file.text();
+  });
+
+  document.getElementById("btn-contacts-import").addEventListener("click", async () => {
+    const csvText = document.getElementById("contacts-csv-text").value.trim();
+    if (!csvText) {
+      showToast("Bitte zuerst eine CSV-Datei wählen oder Text einfügen.");
+      return;
+    }
+    const st = document.getElementById("contacts-import-status");
+    st.textContent = "Importiere Kontakte in 3CX…";
+    try {
+      const skipDups = document.getElementById("contacts-skip-dups").checked;
+      const res = await apiJson("/api/admin/contacts/import-csv", {
+        method: "POST",
+        body: JSON.stringify({ csv_text: csvText, skip_duplicates: skipDups }),
+      });
+      st.textContent = `${res.created} angelegt, ${res.skipped || 0} Duplikate übersprungen, ${(res.errors || []).length} Fehler.`;
+      showToast(`CSV-Import fertig: ${res.created} angelegt, ${res.skipped || 0} übersprungen.`);
+      document.getElementById("contacts-csv-text").value = "";
+      await loadContacts(0);
+    } catch (err) {
+      st.textContent = "";
+      showToast(`Import fehlgeschlagen: ${err.message}`);
+    }
+  });
 
   // ------------------------------------------------------------------
   // Tab 5: Encrypted App Settings (Hot-Reload)
@@ -1629,6 +2243,16 @@
 
       document.getElementById("set-hol-countries").value = s.holiday_countries || "DE,AT,CH,US,GB";
       document.getElementById("set-hol-default").value = s.default_holiday_country || "DE";
+      const elUiLang = document.getElementById("set-ui-lang");
+      if (elUiLang) elUiLang.value = s.ui_language || "de";
+      const elFastPoll = document.getElementById("set-fast-poll");
+      if (elFastPoll) elFastPoll.value = s.fast_poll_interval_sec ?? 5;
+      const elSlowPoll = document.getElementById("set-slow-poll");
+      if (elSlowPoll) elSlowPoll.value = s.slow_poll_interval_sec ?? 90;
+      const elStaticPoll = document.getElementById("set-static-poll");
+      if (elStaticPoll) elStaticPoll.value = s.static_poll_interval_sec ?? 600;
+      const elContactsSync = document.getElementById("set-contacts-sync");
+      if (elContactsSync) elContactsSync.value = s.contacts_sync_interval_min ?? 120;
 
       document.getElementById("set-admin-user").value = s.admin_user || "admin";
       const elAdminPass = document.getElementById("set-admin-pass");
@@ -1643,6 +2267,7 @@
 
   document.getElementById("settings-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (!validateForm(ev.currentTarget)) return;
     const payload = {
       threecx_url: document.getElementById("set-3cx-url").value.trim(),
       threecx_client_id: document.getElementById("set-3cx-cid").value.trim(),
@@ -1657,6 +2282,11 @@
       clear_system_alert_webhook: document.getElementById("set-clear-health-wh").checked,
       holiday_countries: document.getElementById("set-hol-countries").value.trim().toUpperCase(),
       default_holiday_country: document.getElementById("set-hol-default").value.trim().toUpperCase() || "DE",
+      ui_language: (document.getElementById("set-ui-lang") && document.getElementById("set-ui-lang").value) || "de",
+      fast_poll_interval_sec: Number(document.getElementById("set-fast-poll")?.value || 5),
+      slow_poll_interval_sec: Number(document.getElementById("set-slow-poll")?.value || 90),
+      static_poll_interval_sec: Number(document.getElementById("set-static-poll")?.value || 600),
+      contacts_sync_interval_min: Number(document.getElementById("set-contacts-sync")?.value ?? 120),
       admin_user: document.getElementById("set-admin-user").value.trim(),
     };
 
@@ -1675,9 +2305,16 @@
         body: JSON.stringify(payload),
       });
       holidayConfigLoaded = false;
+      if (window.sbI18n && payload.ui_language) {
+        window.sbI18n.setLang(payload.ui_language, { persist: true });
+      }
       showToast(`Einstellungen verschlüsselt gespeichert (${res.updated.length} Felder).`);
       if (newPass) {
-        alert("Admin-Passwort wurde geändert. Bitte melde dich beim nächsten Laden mit dem neuen Passwort an.");
+        await uiAlert("Admin-Passwort wurde geändert. Bitte melde dich beim nächsten Laden mit dem neuen Passwort an.", {
+          title: "Passwort geändert",
+          badge: "Sicherheit",
+          buttonText: "Verstanden",
+        });
       }
       await loadAppSettings();
       await loadPbxStatus();
@@ -1716,13 +2353,327 @@
     }
   });
 
+  // ------------------------------------------------------------------
+  // Multi-Tenant Auth Context, Tenant Switcher, Tenants & Users CRUD
+  // ------------------------------------------------------------------
+  const ROLE_LABELS = {
+    superadmin: "Super-Admin",
+    admin: "Mandanten-Admin",
+    teamlead: "Teamleiter",
+  };
+
+  async function loadAuthContext() {
+    try {
+      currentAuth = await apiJson("/api/auth/me");
+      if (window.sbI18n && currentAuth.ui_language) {
+        window.sbI18n.applyTenantDefault(currentAuth.ui_language);
+      }
+      const u = currentAuth.user;
+      const role = u.role;
+
+      const elUserPill = document.getElementById("pill-user");
+      if (elUserPill) {
+        const roleTxt = ROLE_LABELS[role] || role;
+        const nameTxt = u.display_name && u.display_name !== roleTxt ? u.display_name : u.username;
+        elUserPill.textContent = `${nameTxt} · ${roleTxt}`;
+        elUserPill.classList.remove("hidden");
+      }
+
+      // Role-based UI visibility
+      const tabSettingsBtn = document.getElementById("tab-btn-settings");
+      const tabTenantsBtn = document.getElementById("tab-btn-tenants");
+      const elRoleSuper = document.getElementById("u-role-superadmin");
+      if (tabSettingsBtn) tabSettingsBtn.classList.toggle("hidden", role === "teamlead");
+      if (tabTenantsBtn) tabTenantsBtn.classList.toggle("hidden", role !== "superadmin");
+      if (elRoleSuper) elRoleSuper.classList.toggle("hidden", role !== "superadmin");
+
+      const switcher = document.getElementById("tenant-switcher");
+      if (switcher) {
+        if (role === "superadmin" && currentAuth.tenants.length > 0) {
+          switcher.innerHTML = currentAuth.tenants
+            .map(
+              (t) =>
+                `<option value="${t.id}" ${t.id === currentAuth.tenant.id ? "selected" : ""}>Mandant: ${escapeHtml(t.name)} (${escapeHtml(t.slug)})</option>`
+            )
+            .join("");
+          switcher.classList.remove("hidden");
+        } else {
+          switcher.classList.add("hidden");
+        }
+      }
+    } catch (_) {}
+  }
+
+  const elLogoutBtn = document.getElementById("btn-logout");
+  if (elLogoutBtn) {
+    elLogoutBtn.addEventListener("click", async () => {
+      try {
+        await apiJson("/api/auth/logout", { method: "POST" });
+      } catch (_) {}
+      window.location.href = "/login";
+    });
+  }
+
+  const elTenantSwitcher = document.getElementById("tenant-switcher");
+  if (elTenantSwitcher) {
+    elTenantSwitcher.addEventListener("change", async () => {
+      const tid = Number(elTenantSwitcher.value);
+      if (!tid) return;
+      try {
+        const res = await apiJson("/api/auth/switch-tenant", {
+          method: "POST",
+          body: JSON.stringify({ tenant_id: tid }),
+        });
+        showToast(`Gewechselt zu Mandant „${res.tenant.name}“.`);
+        window.location.reload();
+      } catch (err) {
+        showToast(`Mandantenwechsel fehlgeschlagen: ${err.message}`, true);
+      }
+    });
+  }
+
+  async function loadTenants() {
+    const tbody = document.getElementById("tenants-tbody");
+    if (!tbody) return;
+    try {
+      const list = await apiJson("/api/admin/tenants");
+      const pill = document.getElementById("tenants-count-pill");
+      if (pill) pill.textContent = `${list.length} Mandant(en)`;
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">Keine Mandanten vorhanden.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list
+        .map((t) => {
+          const isCurrent = currentAuth.tenant && currentAuth.tenant.id === t.id;
+          const pbxBadge = !t.active
+            ? '<span class="status-badge warn">Deaktiviert</span>'
+            : t.pbx_connected
+            ? '<span class="status-badge ok">Verbunden</span>'
+            : '<span class="status-badge crit">Getrennt</span>';
+          const modeLabel = t.mock_mode ? "Mock" : (t.threecx_url || "Live");
+          const delBtn =
+            t.slug !== "default"
+              ? `<button class="btn btn-danger btn-sm" data-del-tenant="${t.id}" data-tenant-name="${escapeHtml(t.name)}">Löschen</button>`
+              : "";
+          const toggleBtn =
+            t.slug !== "default"
+              ? `<button class="btn btn-sm" data-toggle-tenant="${t.id}" data-tenant-active="${t.active ? "false" : "true"}" data-tenant-name="${escapeHtml(t.name)}">${t.active ? "Deaktivieren" : "Aktivieren"}</button>`
+              : "";
+          const switchBtn =
+            t.active && !isCurrent
+              ? `<button class="btn btn-primary btn-sm" data-switch-tenant="${t.id}">Öffnen</button>`
+              : isCurrent
+              ? '<span class="pill">Aktiv</span>'
+              : "";
+          return `
+            <tr>
+              <td><strong>${escapeHtml(t.name)}</strong></td>
+              <td><code>${escapeHtml(t.slug)}</code></td>
+              <td>${pbxBadge}</td>
+              <td class="muted">${escapeHtml(modeLabel)}</td>
+              <td>${t.boards_count} / ${t.sse_clients}</td>
+              <td>${t.users_count}</td>
+              <td style="display:flex;gap:0.35rem;flex-wrap:wrap;">${switchBtn}${toggleBtn}${delBtn}</td>
+            </tr>`;
+        })
+        .join("");
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="7" class="muted">Fehler: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  const elTenantForm = document.getElementById("tenant-create-form");
+  if (elTenantForm) {
+    elTenantForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (!validateForm(elTenantForm)) return;
+      const payload = {
+        name: document.getElementById("t-name").value.trim(),
+        slug: document.getElementById("t-slug").value.trim().toLowerCase(),
+        threecx_url: document.getElementById("t-3cx-url").value.trim(),
+        threecx_client_id: document.getElementById("t-3cx-cid").value.trim(),
+        threecx_api_key: document.getElementById("t-3cx-key").value.trim(),
+        mock_mode: document.getElementById("t-mock").checked,
+        admin_username: document.getElementById("t-admin-user").value.trim(),
+        admin_password: document.getElementById("t-admin-pass").value.trim(),
+      };
+      try {
+        await apiJson("/api/admin/tenants", { method: "POST", body: JSON.stringify(payload) });
+        elTenantForm.reset();
+        document.getElementById("t-mock").checked = true;
+        showToast(`Mandant „${payload.name}“ angelegt und gestartet.`);
+        await loadAuthContext();
+        await loadTenants();
+      } catch (err) {
+        showToast(`Mandant anlegen fehlgeschlagen: ${err.message}`, true);
+      }
+    });
+  }
+
+  const elTenantsTbody = document.getElementById("tenants-tbody");
+  if (elTenantsTbody) {
+    elTenantsTbody.addEventListener("click", async (ev) => {
+      const swBtn = ev.target.closest("button[data-switch-tenant]");
+      const togBtn = ev.target.closest("button[data-toggle-tenant]");
+      const delBtn = ev.target.closest("button[data-del-tenant]");
+      if (swBtn) {
+        try {
+          await apiJson("/api/auth/switch-tenant", {
+            method: "POST",
+            body: JSON.stringify({ tenant_id: Number(swBtn.dataset.switchTenant) }),
+          });
+          window.location.reload();
+        } catch (err) {
+          showToast(`Fehler: ${err.message}`, true);
+        }
+      } else if (togBtn) {
+        const active = togBtn.dataset.tenantActive === "true";
+        const name = togBtn.dataset.tenantName;
+        const ok = await uiConfirm(`Mandant „${name}“ wirklich ${active ? "aktivieren" : "deaktivieren"}?`, {
+          title: active ? "Mandant aktivieren" : "Mandant deaktivieren",
+          confirmText: active ? "Aktivieren" : "Deaktivieren",
+          danger: !active,
+        });
+        if (!ok) return;
+        try {
+          await apiJson(`/api/admin/tenants/${Number(togBtn.dataset.toggleTenant)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ active }),
+          });
+          showToast(`Mandant „${name}“ ${active ? "aktiviert" : "deaktiviert"}.`);
+          await loadAuthContext();
+          await loadTenants();
+        } catch (err) {
+          showToast(`Fehler: ${err.message}`, true);
+        }
+      } else if (delBtn) {
+        const name = delBtn.dataset.tenantName;
+        const ok = await uiConfirm(
+          `Mandant „${name}“ inklusive eigener Datenbank, Boards und Benutzer unwiderruflich löschen?`,
+          { title: "Mandant löschen", confirmText: "Endgültig löschen", danger: true }
+        );
+        if (!ok) return;
+        try {
+          await apiJson(`/api/admin/tenants/${Number(delBtn.dataset.delTenant)}`, { method: "DELETE" });
+          showToast(`Mandant „${name}“ gelöscht.`);
+          await loadAuthContext();
+          await loadTenants();
+        } catch (err) {
+          showToast(`Löschen fehlgeschlagen: ${err.message}`, true);
+        }
+      }
+    });
+  }
+
+  async function loadUsers() {
+    const tbody = document.getElementById("users-tbody");
+    if (!tbody) return;
+    try {
+      const list = await apiJson("/api/admin/users");
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Keine Benutzer im aktuellen Mandanten.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list
+        .map((u) => {
+          const isSelf = currentAuth.user && currentAuth.user.id === u.id;
+          const lastLogin = u.last_login_at ? new Date(u.last_login_at).toLocaleString("de-DE") : "—";
+          const actions = isSelf
+            ? '<span class="muted">Aktuelle Sitzung</span>'
+            : `
+              <button class="btn btn-sm" data-toggle-user="${u.id}" data-user-active="${u.active ? "false" : "true"}" data-user-name="${escapeHtml(u.username)}">${u.active ? "Sperren" : "Entsperren"}</button>
+              <button class="btn btn-danger btn-sm" data-del-user="${u.id}" data-user-name="${escapeHtml(u.username)}">Löschen</button>
+            `;
+          return `
+            <tr>
+              <td><strong>${escapeHtml(u.username)}</strong></td>
+              <td>${escapeHtml(u.display_name || "—")}</td>
+              <td><span class="pill">${escapeHtml(ROLE_LABELS[u.role] || u.role)}</span></td>
+              <td><span class="status-badge ${u.active ? "ok" : "crit"}">${u.active ? "Aktiv" : "Gesperrt"}</span></td>
+              <td class="muted">${escapeHtml(lastLogin)}</td>
+              <td style="display:flex;gap:0.35rem;">${actions}</td>
+            </tr>`;
+        })
+        .join("");
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted">Fehler: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  const elUserCreateForm = document.getElementById("user-create-form");
+  if (elUserCreateForm) {
+    elUserCreateForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (!validateForm(elUserCreateForm)) return;
+      const payload = {
+        username: document.getElementById("u-username").value.trim().toLowerCase(),
+        display_name: document.getElementById("u-display").value.trim(),
+        password: document.getElementById("u-pass").value,
+        role: document.getElementById("u-role").value,
+      };
+      try {
+        await apiJson("/api/admin/users", { method: "POST", body: JSON.stringify(payload) });
+        elUserCreateForm.reset();
+        showToast(`Benutzer „${payload.username}“ angelegt.`);
+        await loadUsers();
+      } catch (err) {
+        showToast(`Benutzer anlegen fehlgeschlagen: ${err.message}`, true);
+      }
+    });
+  }
+
+  const elUsersTbody = document.getElementById("users-tbody");
+  if (elUsersTbody) {
+    elUsersTbody.addEventListener("click", async (ev) => {
+      const togBtn = ev.target.closest("button[data-toggle-user]");
+      const delBtn = ev.target.closest("button[data-del-user]");
+      if (togBtn) {
+        const active = togBtn.dataset.userActive === "true";
+        const uname = togBtn.dataset.userName;
+        const ok = await uiConfirm(`Benutzer „${uname}“ wirklich ${active ? "entsperren" : "sperren"}?`, {
+          title: active ? "Benutzer entsperren" : "Benutzer sperren",
+          confirmText: active ? "Entsperren" : "Sperren",
+          danger: !active,
+        });
+        if (!ok) return;
+        try {
+          await apiJson(`/api/admin/users/${Number(togBtn.dataset.toggleUser)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ active }),
+          });
+          showToast(`Benutzer „${uname}“ ${active ? "entsperrt" : "gesperrt"}.`);
+          await loadUsers();
+        } catch (err) {
+          showToast(`Fehler: ${err.message}`, true);
+        }
+      } else if (delBtn) {
+        const uname = delBtn.dataset.userName;
+        const ok = await uiConfirm(`Benutzer „${uname}“ wirklich löschen?`, {
+          title: "Benutzer löschen",
+          confirmText: "Löschen",
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await apiJson(`/api/admin/users/${Number(delBtn.dataset.delUser)}`, { method: "DELETE" });
+          showToast(`Benutzer „${uname}“ gelöscht.`);
+          await loadUsers();
+        } catch (err) {
+          showToast(`Löschen fehlgeschlagen: ${err.message}`, true);
+        }
+      }
+    });
+  }
+
   // Initial load & periodic refresh (10s)
   (async () => {
+    await loadAuthContext();
     await Promise.all([loadPbxStatus(), loadQueues(), loadBoards()]);
     const initialHash = window.location.hash.replace(/^#/, "");
     if (initialHash) {
       const targetBtn = document.querySelector(`.tab-btn[data-tab="${CSS.escape(initialHash)}"]`);
-      if (targetBtn) targetBtn.click();
+      if (targetBtn && !targetBtn.classList.contains("hidden")) targetBtn.click();
     }
     setInterval(loadPbxStatus, 10000);
   })();

@@ -32,7 +32,12 @@ Built with **Python 3.12+ / FastAPI**, **SQLite (WAL)**, and pure **HTML5 / CSS 
 - **Visual & Webhook Alerts:** Configurable Warning/Critical thresholds with pulsing critical frame + optional MS Teams / generic JSON webhook with cooldown.
 - **24/7 Resilience:** Server-Sent Events (SSE) with SHA-256 diff pushing, 15-second UTC heartbeats, >30s disconnect overlay, and automatic exponential-backoff reconnect (2s, 5s, 10s, 30s).
 
-### 2. Admin Command Center (`/admin`, HTTP Basic Auth)
+### 2. Multi-Tenant Admin Command Center (`/login` & `/admin`)
+- **Multi-Tenant & RBAC (SWITCHBOARD-MM BETA):** Manage multiple isolated 3CX V20 PBXs in a single SwitchBoard instance — each tenant gets its own SQLite database (`data/tenants/<slug>.db`), isolated 3CX collector, encrypted settings, and dedicated Kiosk URLs (`/t/{tenant}/board/{slug}?key=...`, while `/board/{slug}?key=...` stays 100% compatible for the `default` tenant).
+- **Session Login & Roles:** Clean Liquid-Glass login page (`/login`, `HttpOnly` session cookies) with **Super-Admin** (tenant switcher & management), **Tenant Admin** (full tenant settings & user management), and **Team Lead** (operations, reports, routing & phonebook without settings access).
+- **Bilingual UI (DE / EN):** Instant German/English toggle in the topbar, login page, and wallboard (`?lang=en`), plus per-tenant default language in Settings.
+- **3CX Connection Saver & Local Phonebook Cache:** 3-tier polling (Live / Health / 10-min Config cache), Smart-Idle throttling (30s when no wallboard/admin is open), 403/429 backoff, and a local SQLite **3CX Phonebook Cache** with configurable sync interval (default 2 h), manual sync button, instant write-through CRUD, A–Z filter, sorting, and official 3CX V20 CSV export/import.
+- **Security Hardened:** CSRF protection, strict CSP & `X-Frame-Options: DENY`, SSRF URL validation, PBKDF2-SHA256 passwords, Fernet-encrypted secrets at rest, CSV formula neutralization, and Basic/Login rate limiting.
 - **System Status:** 3CX version, license & maintenance expiry, concurrent calls vs. limit, registered extensions, SIP trunks (online/offline), 3CX services (status & RAM), **3CX Backups monitor**, live active calls, recent event logs, XAPI latency, and optional **24/7 IT-Health Webhook** (alerts on SBC/trunk/service outage, disk ≥ 85 %, or stale backups).
 - **Devices & Security:** **SBCs** (branch offices), searchable **IP phones / SIP devices** (vendor, model, MAC, IP, firmware update badge), **searchable IP blocklist with 1-click unblock**, **add/remove blocked spam numbers**, and **3CX Admin Audit Log** *(device, SBC & backup tokens are strictly stripped before leaving the backend)*.
 - **Long-Term Reporting (GDPR / Works-Council Friendly):**

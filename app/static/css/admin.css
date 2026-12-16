@@ -106,17 +106,87 @@ body {
   position: sticky;
   top: 0;
   z-index: 50;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.9rem 1.25rem;
-  padding: 0.85rem 1.75rem;
+  padding: 0.65rem 1.5rem 0.7rem;
   background: var(--glass-bg);
   -webkit-backdrop-filter: blur(28px) saturate(1.45);
   backdrop-filter: blur(28px) saturate(1.45);
   border-bottom: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
+}
+
+.topbar-inner {
+  max-width: 1240px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.topbar-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  flex-wrap: wrap;
+}
+
+.topbar-left,
+.topbar-right,
+.topbar-account {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: nowrap;
+}
+
+.topbar-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem 0.65rem;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--separator-strong);
+  margin: 0 0.1rem;
+}
+
+.topbar-select {
+  height: 28px;
+  background: var(--surface-alt);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-pill);
+  padding: 0 0.7rem;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.topbar-lang {
+  padding: 0 0.5rem;
+}
+
+.topbar-logout {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.topbar-row-nav {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar-row-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .brand {
@@ -150,26 +220,29 @@ body {
 /* Apple Segmented Control / Pill Tab Bar */
 .tab-nav {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   background: var(--surface-alt);
   border: 1px solid var(--separator);
   border-radius: var(--radius-pill);
   padding: 3px;
   gap: 2px;
+  width: 100%;
+  justify-content: space-between;
 }
 
 .tab-btn {
   border: none;
   background: transparent;
   color: var(--muted);
-  padding: 0.44rem 0.95rem;
-  min-height: 32px;
+  padding: 0.38rem 0.9rem;
+  min-height: 30px;
   border-radius: var(--radius-pill);
   font-family: inherit;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   letter-spacing: -0.01em;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
@@ -186,19 +259,29 @@ body {
 
 .status-pills {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.38rem;
 }
 
 .pill {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  padding: 0.3rem 0.7rem;
+  padding: 0.25rem 0.65rem;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
   border-radius: var(--radius-pill);
   background: var(--surface-alt);
   border: 1px solid var(--separator);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pill-latency {
+  min-width: 96px;
+  justify-content: center;
 }
 
 .pill.ok {
@@ -785,7 +868,100 @@ body {
   font-size: 0.86rem;
   font-weight: 600;
   box-shadow: var(--glass-shadow);
-  z-index: 100;
+  z-index: 250;
+  max-width: min(460px, calc(100vw - 2rem));
+}
+
+.toast.toast-error {
+  border-color: rgba(255, 69, 58, 0.55);
+  color: var(--crit);
+}
+
+.field-invalid {
+  border-color: var(--crit) !important;
+  box-shadow: 0 0 0 3px rgba(255, 69, 58, 0.22) !important;
+}
+
+/* Functional Layer: Liquid Glass In-App Dialog (replaces browser alert/confirm/prompt) */
+.app-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.48);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 220;
+  animation: sbDialogFadeIn 0.14s ease-out;
+}
+
+.app-dialog {
+  width: min(440px, 100%);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  backdrop-filter: blur(28px) saturate(1.45);
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  box-shadow: var(--glass-shadow);
+  padding: 1.35rem 1.4rem 1.2rem;
+  color: var(--text);
+  animation: sbDialogPopIn 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.app-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.app-dialog-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.app-dialog-body {
+  margin: 0 0 1.1rem;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  color: var(--muted);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.app-dialog-copy-wrap {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.1rem;
+}
+
+.app-dialog-copy-wrap input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+}
+
+.app-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+@keyframes sbDialogFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sbDialogPopIn {
+  from { opacity: 0; transform: scale(0.96) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .muted {
@@ -810,10 +986,15 @@ body {
    ========================================================================== */
 @media (prefers-reduced-transparency: reduce) {
   .topbar,
-  .toast {
+  .toast,
+  .app-dialog,
+  .app-dialog-backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--surface);
+  }
+  .app-dialog-backdrop {
+    background: rgba(0, 0, 0, 0.72);
   }
 }
 

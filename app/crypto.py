@@ -28,6 +28,8 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, stored_hash: str) -> bool:
     """Verify a password against a PBKDF2-HMAC-SHA256 hash in constant time."""
+    if not password or len(password) > 256:
+        return False
     try:
         scheme, iter_str, salt_b64, dk_b64 = stored_hash.split("$", 3)
         if scheme != "pbkdf2_sha256":
@@ -51,13 +53,19 @@ class SecretVault:
     @staticmethod
     def _resolve_or_create_key(master_key_env: str, key_file: Path) -> bytes:
         if master_key_env:
-            # Accept either a valid Fernet key or derive one deterministically via SHA-256
+            # Accept either a valid Fernet key or derive one via PBKDF2-HMAC-SHA256
             try:
                 Fernet(master_key_env.encode("ascii"))
                 return master_key_env.encode("ascii")
             except Exception:
-                digest = hashlib.sha256(master_key_env.encode("utf-8")).digest()
-                return base64.urlsafe_b64encode(digest)
+                dk = hashlib.pbkdf2_hmac(
+                    "sha256",
+                    master_key_env.encode("utf-8"),
+                    b"switchboard-vault-kdf-v1",
+                    PBKDF2_ITERATIONS,
+                    dklen=32,
+                )
+                return base64.urlsafe_b64encode(dk)
 
         if key_file.exists():
             data = key_file.read_text(encoding="ascii").strip().encode("ascii")
@@ -66,7 +74,18 @@ class SecretVault:
 
         key_file.parent.mkdir(parents=True, exist_ok=True)
         generated = Fernet.generate_key()
-        key_file.write_bytes(generated)
+        try:
+            fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(fd, generated)
+            finally:
+                os.close(fd)
+        except FileExistsError:
+            data = key_file.read_text(encoding="ascii").strip().encode("ascii")
+            Fernet(data)
+            return data
+        except OSError:
+            key_file.write_bytes(generated)
         try:
             os.chmod(key_file, 0o600)
         except OSError:

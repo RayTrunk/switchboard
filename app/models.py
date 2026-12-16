@@ -6,6 +6,8 @@ import re
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
+from app.security import validate_outbound_url
+
 
 AlertLevel = Literal["ok", "warning", "critical"]
 AgentStatus = Literal["available", "in_call", "away"]
@@ -53,10 +55,8 @@ class BoardCreate(BaseModel):
     @classmethod
     def clean_webhook(cls, value: str) -> str:
         cleaned = value.strip()
-        if cleaned and not (
-            cleaned.startswith("http://") or cleaned.startswith("https://")
-        ):
-            raise ValueError("Webhook-URL muss mit http:// oder https:// beginnen.")
+        if cleaned:
+            return validate_outbound_url(cleaned, allow_private_lan=True, resolve_dns=False)
         return cleaned
 
 
@@ -85,10 +85,8 @@ class BoardUpdate(BaseModel):
         if value is None:
             return None
         cleaned = value.strip()
-        if cleaned and not (
-            cleaned.startswith("http://") or cleaned.startswith("https://")
-        ):
-            raise ValueError("Webhook-URL muss mit http:// oder https:// beginnen.")
+        if cleaned:
+            return validate_outbound_url(cleaned, allow_private_lan=True, resolve_dns=False)
         return cleaned
 
 
@@ -216,10 +214,7 @@ class ReportScheduleCreate(BaseModel):
     @field_validator("webhook_url")
     @classmethod
     def validate_webhook(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
-            raise ValueError("Webhook-URL muss mit http:// oder https:// beginnen.")
-        return cleaned
+        return validate_outbound_url(value.strip(), allow_private_lan=True, resolve_dns=False)
 
 
 class ReportScheduleRecord(BaseModel):
@@ -283,6 +278,11 @@ class AppSettingsUpdate(BaseModel):
     spam_cache_days: int | None = Field(default=None, ge=1, le=90)
     holiday_countries: str | None = Field(default=None, max_length=200)
     default_holiday_country: str | None = Field(default=None, max_length=2)
+    ui_language: Literal["auto", "de", "en"] | None = None
+    fast_poll_interval_sec: int | None = Field(default=None, ge=3, le=60)
+    slow_poll_interval_sec: int | None = Field(default=None, ge=30, le=600)
+    static_poll_interval_sec: int | None = Field(default=None, ge=60, le=3600)
+    contacts_sync_interval_min: int | None = Field(default=None, ge=0, le=1440)
     admin_user: str | None = Field(default=None, min_length=1, max_length=64)
     admin_pass: str | None = Field(default=None, min_length=6, max_length=128)
 
@@ -294,6 +294,33 @@ class Test3cxConnectionRequest(BaseModel):
     verify_ssl: bool | None = None
 
 
+class ContactPayload(BaseModel):
+    first_name: str = Field(default="", max_length=100)
+    last_name: str = Field(default="", max_length=100)
+    company_name: str = Field(default="", max_length=120)
+    business: str = Field(default="", max_length=64)
+    business2: str = Field(default="", max_length=64)
+    phone_number: str = Field(default="", max_length=64)
+    mobile2: str = Field(default="", max_length=64)
+    home: str = Field(default="", max_length=64)
+    business_fax: str = Field(default="", max_length=64)
+    other: str = Field(default="", max_length=64)
+    email: str = Field(default="", max_length=120)
+    title: str = Field(default="", max_length=100)
+    department: str = Field(default="", max_length=100)
+    tag: str = Field(default="", max_length=64)
+
+
+class ContactCsvImportRequest(BaseModel):
+    csv_text: str = Field(..., min_length=5, max_length=500_000)
+    skip_duplicates: bool = True
+
+
+class UserProfileUpdateRequest(BaseModel):
+    extension: str = Field(..., min_length=1, max_length=32)
+    profile: Literal["Available", "Away", "Out of office", "Custom 1", "Custom 2"]
+
+
 class AgentQueueToggleRequest(BaseModel):
     extension: str = Field(..., min_length=1, max_length=32)
     logged_in: bool
@@ -302,3 +329,60 @@ class AgentQueueToggleRequest(BaseModel):
 class GroupHoursOverrideRequest(BaseModel):
     group_number: str = Field(..., min_length=1, max_length=32)
     mode: Literal["Default", "ForceOpened", "ForceClosed", "ForceBreak", "ForceHoliday"]
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=100)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class SwitchTenantRequest(BaseModel):
+    tenant_id: int = Field(..., ge=1)
+
+
+class TenantCreate(BaseModel):
+    slug: str = Field(..., min_length=2, max_length=48)
+    name: str = Field(..., min_length=2, max_length=100)
+    mock_mode: bool = True
+    threecx_url: str = Field(default="", max_length=300)
+    threecx_client_id: str = Field(default="", max_length=120)
+    threecx_api_key: str = Field(default="", max_length=300)
+    admin_username: str = Field(default="", max_length=80)
+    admin_password: str = Field(default="", max_length=256)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_tenant_slug(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not re.match(r"^[a-z0-9][a-z0-9-]{1,47}$", normalized) or normalized in {"api", "static", "admin", "login", "health", "board", "t"}:
+            raise ValueError("Mandanten-Slug ungültig (nur a-z, 0-9, Bindestrich, 2–48 Zeichen, keine reservierten Namen).")
+        return normalized
+
+
+class TenantUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    active: bool | None = None
+
+
+class UserCreate(BaseModel):
+    username: str = Field(..., min_length=2, max_length=80)
+    display_name: str = Field(default="", max_length=100)
+    password: str = Field(..., min_length=6, max_length=256)
+    role: Literal["superadmin", "admin", "teamlead"] = "teamlead"
+    tenant_id: int | None = None
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not re.match(r"^[a-z0-9._@-]{2,80}$", cleaned):
+            raise ValueError("Benutzername darf nur Kleinbuchstaben, Ziffern und . _ @ - enthalten.")
+        return cleaned
+
+
+class UserUpdate(BaseModel):
+    display_name: str | None = Field(default=None, max_length=100)
+    password: str | None = Field(default=None, min_length=6, max_length=256)
+    role: Literal["superadmin", "admin", "teamlead"] | None = None
+    active: bool | None = None
+    tenant_id: int | None = None

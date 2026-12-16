@@ -33,9 +33,12 @@ class Settings(BaseSettings):
     port: int = Field(default=8080, alias="PORT")
     database_path: str = Field(default="./data/wallboard.db", alias="DATABASE_PATH")
 
-    # Polling & SSE intervals
-    fast_poll_interval_sec: float = Field(default=3.0, alias="FAST_POLL_INTERVAL_SEC")
-    slow_poll_interval_sec: float = Field(default=45.0, alias="SLOW_POLL_INTERVAL_SEC")
+    # Polling, caching & SSE intervals
+    fast_poll_interval_sec: float = Field(default=5.0, alias="FAST_POLL_INTERVAL_SEC")
+    slow_poll_interval_sec: float = Field(default=90.0, alias="SLOW_POLL_INTERVAL_SEC")
+    static_poll_interval_sec: int = Field(default=600, alias="STATIC_POLL_INTERVAL_SEC")
+    idle_poll_interval_sec: float = Field(default=30.0, alias="IDLE_POLL_INTERVAL_SEC")
+    contacts_sync_interval_min: int = Field(default=120, alias="CONTACTS_SYNC_INTERVAL_MIN")
     heartbeat_interval_sec: float = Field(default=15.0, alias="HEARTBEAT_INTERVAL_SEC")
 
     # HTTP / Logging
@@ -60,6 +63,9 @@ class Settings(BaseSettings):
     spam_partner_id: str = Field(default="", alias="SPAM_PARTNER_ID")
     spam_default_country: str = Field(default="DE", alias="SPAM_DEFAULT_COUNTRY")
     spam_cache_days: int = Field(default=7, alias="SPAM_CACHE_DAYS")
+
+    # Default UI language (auto | de | en)
+    ui_language: str = Field(default="de", alias="UI_LANGUAGE")
 
     # Master key for encrypting secrets in SQLite (auto-generated into data/.master.key if empty)
     app_secret_key: str = Field(default="", alias="APP_SECRET_KEY")

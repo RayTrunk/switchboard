@@ -4,9 +4,16 @@
   const BACKOFF_SCHEDULE_MS = [2000, 5000, 10000, 30000];
   const HEARTBEAT_TIMEOUT_MS = 30000;
 
-  // Parse board slug from /board/{slug} and key from ?key=...
+  // Parse board slug from /board/{slug} or /t/{tenant}/board/{slug} and key from ?key=...
   const pathParts = window.location.pathname.split("/").filter(Boolean);
-  const boardSlug = pathParts.length >= 2 ? decodeURIComponent(pathParts[1]) : "";
+  let tenantSlug = "";
+  let boardSlug = "";
+  if (pathParts.length >= 4 && pathParts[0] === "t" && pathParts[2] === "board") {
+    tenantSlug = decodeURIComponent(pathParts[1]);
+    boardSlug = decodeURIComponent(pathParts[3]);
+  } else if (pathParts.length >= 2) {
+    boardSlug = decodeURIComponent(pathParts[1]);
+  }
   const urlParams = new URLSearchParams(window.location.search);
   const readOnlyKey = urlParams.get("key") || "";
 
@@ -353,7 +360,9 @@
       return;
     }
 
-    const streamUrl = `/api/stream/${encodeURIComponent(boardSlug)}?key=${encodeURIComponent(readOnlyKey)}`;
+    const streamUrl = tenantSlug
+      ? `/api/t/${encodeURIComponent(tenantSlug)}/stream/${encodeURIComponent(boardSlug)}?key=${encodeURIComponent(readOnlyKey)}`
+      : `/api/stream/${encodeURIComponent(boardSlug)}?key=${encodeURIComponent(readOnlyKey)}`;
     const es = new EventSource(streamUrl);
     eventSource = es;
 

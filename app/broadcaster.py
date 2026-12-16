@@ -31,11 +31,26 @@ def format_sse(event: str, data: str) -> str:
 class SSEBroadcaster:
     """Manages per-board SSE client queues, state hashing, and heartbeat frames."""
 
-    def __init__(self, heartbeat_interval_sec: float = 15.0) -> None:
+    def __init__(
+        self,
+        heartbeat_interval_sec: float = 15.0,
+        max_clients_per_board: int = 25,
+        max_total_clients: int = 100,
+    ) -> None:
         self._heartbeat_interval = heartbeat_interval_sec
-        self._subscribers: dict[str, set[asyncio.Queue[str]]] = {}
+        self.max_clients_per_board = max_clients_per_board
+        self.max_total_clients = max_total_clients
+        self._subscribers: dict[str, set[asyncio.Queue[str | None]]] = {}
         self._latest_payload: dict[str, str] = {}
         self._latest_hash: dict[str, str] = {}
+
+    def can_accept(self, board_slug: str) -> bool:
+        """Check whether another SSE client can be accepted within configured bounds."""
+        if self.subscriber_count() >= self.max_total_clients:
+            return False
+        if self.subscriber_count(board_slug) >= self.max_clients_per_board:
+            return False
+        return True
 
     def subscriber_count(self, board_slug: str | None = None) -> int:
         if board_slug is not None:
@@ -75,13 +90,27 @@ class SSEBroadcaster:
         self._latest_hash.pop(board_slug, None)
         self._latest_payload.pop(board_slug, None)
 
+    def disconnect_board(self, board_slug: str) -> None:
+        """Force-close all active SSE streams for a board (e.g. token rotated or deleted)."""
+        queues = list(self._subscribers.get(board_slug, set()))
+        for queue in queues:
+            while queue.full():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            try:
+                queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+
     async def subscribe(
         self,
         board_slug: str,
         initial_state: WallboardState | None = None,
     ) -> AsyncGenerator[str, None]:
         """Yield SSE frames (initial state, live state diffs, and 15s heartbeats)."""
-        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=16)
+        queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=16)
         self._subscribers.setdefault(board_slug, set()).add(queue)
         logger.debug(
             "SSE client connected to board '%s' (total=%d)",
@@ -104,6 +133,8 @@ class SSEBroadcaster:
                 remaining = max(0.05, next_heartbeat - time.monotonic())
                 try:
                     frame = await asyncio.wait_for(queue.get(), timeout=remaining)
+                    if frame is None:
+                        break
                     yield frame
                     if time.monotonic() >= next_heartbeat:
                         yield self._make_heartbeat_frame()

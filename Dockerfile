@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-RUN mkdir -p /app/data && chown -R wallboard:wallboard /app
+RUN mkdir -p /app/data && chown -R wallboard:wallboard /app/data
 
 USER wallboard
 
